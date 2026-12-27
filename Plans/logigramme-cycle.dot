@@ -1,0 +1,26 @@
+digraph Cycle {
+  graph [rankdir=TB, bgcolor="transparent", nodesep=.22, ranksep=.40, fontname="DejaVu Sans"];
+  node [shape=box, style="rounded,filled", fillcolor="#E9F3F4", color="#173C54", fontname="DejaVu Sans", fontsize=11, margin=".12,.09"];
+  edge [fontname="DejaVu Sans", fontsize=11, color="#395469", arrowsize=.7];
+  a [label="ATTENTE"];
+  b [label="MONTEE / APPROCHE"];
+  c [label="STABILISATION\n5 s dans ±2 mbar"];
+  d [label="MAINTIEN"];
+  f [label="ETANCHEITE\nAucune compensation"];
+  g [label="PURGE\nPompe arrêtée"];
+  h [label="TERMINE"];
+  fault [label="DEFAUT\nSorties au repos", fillcolor="#FCE8E6",color="#A83A32"];
+  a -> b [label=" Démarrage"];
+  b -> c [label=" Bande atteinte"];
+  c -> b [label=" Écart hors bande"];
+  c -> d [label=" Régulation / multipaliers"];
+  c -> f [label=" Étanchéité"];
+  d -> b [label=" Palier suivant\n / sortie de bande"];
+  d -> g [label=" STOP / dernier palier"];
+  f -> g [label=" STOP"];
+  g -> h [label=" Retour au zéro"];
+  any [label="Tout état actif", shape=plaintext];
+  any -> fault [label=" Défaut", style=dashed];
+  {rank=same; d; f; fault;}
+  {rank=same; c; any;}
+}

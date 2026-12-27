@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="fr">
+
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Banc de manomètres - Graphiques</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: #081522;
+    color: #e8f4ff;
+    font-family: Arial, sans-serif;
+}
+
+header {
+    padding: 24px;
+    background: #10283c;
+    border-bottom: 2px solid #00c8e8;
+    text-align: center;
+}
+
+h1 {
+    margin: 0;
+    color: #00d9f5;
+    font-size: 27px;
+}
+
+.sous-titre {
+    margin-top: 10px;
+    color: #a4bbcb;
+}
+
+main {
+    max-width: 1100px;
+    margin: 30px auto;
+    padding: 0 20px;
+}
+
+.carte {
+    background: #10283c;
+    border: 1px solid #28516b;
+    border-radius: 12px;
+    padding: 22px;
+    margin-bottom: 20px;
+}
+
+label {
+    display: block;
+    margin-bottom: 12px;
+    font-weight: bold;
+}
+
+select {
+    width: 100%;
+    padding: 12px;
+    background: #091b2b;
+    border: 1px solid #00c8e8;
+    color: white;
+    border-radius: 6px;
+    font-size: 15px;
+}
+
+.legende {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 25px;
+    margin: 20px 0;
+}
+
+.point {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    margin-right: 7px;
+}
+
+.bleu { background: #00bfff; }
+.vert { background: #32e69c; }
+.jaune { background: #ffce45; }
+
+.graphique {
+    width: 100%;
+    overflow: hidden;
+}
+
+svg {
+    width: 100%;
+    height: auto;
+    background: #091b2b;
+    border-radius: 8px;
+}
+
+#message {
+    color: #a4bbcb;
+    text-align: center;
+    margin-top: 18px;
+}
+
+.informations {
+    text-align: center;
+    color: #b6d2e3;
+    margin-top: 15px;
+}
+
+a {
+    color: #00d9f5;
+    text-decoration: none;
+}
+
+.retour {
+    display: inline-block;
+    margin-bottom: 20px;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <h1>⚙️ BANC DE MANOMÈTRES</h1>
+    <div class="sous-titre">
+        Historique et graphiques des acquisitions
+    </div>
+</header>
+
+<main>
+
+<a class="retour" href="/">← Retour au tableau de bord</a>
+
+<div class="carte">
+    <label for="selection">
+        Sélectionner une acquisition :
+    </label>
+
+    <select id="selection">
+        <option>Chargement...</option>
+    </select>
+</div>
+
+
+<div style="text-align:center; margin:20px 0;">
+    <a id="telecharger"
+       href="#"
+       style="
+           display:inline-block;
+           padding:13px 22px;
+           background:#00c8e8;
+           color:#081522;
+           border-radius:8px;
+           font-weight:bold;
+           text-decoration:none;
+       ">
+       📥 Télécharger le CSV
+    </a>
+</div>
+
+<div class="carte">
+
+    <h2>Évolution de la pression</h2>
+
+    <div class="legende">
+        <span><i class="point bleu"></i>Capteur 1</span>
+        <span><i class="point vert"></i>Capteur 2</span>
+        <span><i class="point jaune"></i>Moyenne</span>
+    </div>
+
+    <div class="graphique">
+        <svg id="courbes"
+             viewBox="0 0 900 430"
+             role="img"
+             aria-label="Courbes de pression en fonction du temps">
+        </svg>
+    </div>
+
+    <div id="message">
+        Chargement des mesures...
+    </div>
+
+    <div class="informations" id="informations"></div>
+
+</div>
+
+</main>
+
+<script>
+
+const selection = document.getElementById("selection");
+const graphique = document.getElementById("courbes");
+const message = document.getElementById("message");
+const informations = document.getElementById("informations");
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function elementSVG(nom, attributs, texte) {
+    const element = document.createElementNS(SVG_NS, nom);
+
+    for (const [cle, valeur] of Object.entries(attributs)) {
+        element.setAttribute(cle, valeur);
+    }
+
+    if (texte !== undefined) {
+        element.textContent = texte;
+    }
+
+    graphique.appendChild(element);
+    return element;
+}
+
+function tracer(points) {
+
+    graphique.replaceChildren();
+
+    const valides = points.filter(p =>
+        Number.isFinite(p.temps_s) &&
+        Number.isFinite(p.capteur_1_mbar) &&
+        Number.isFinite(p.capteur_2_mbar) &&
+        Number.isFinite(p.moyenne_mbar)
+    );
+
+    if (valides.length === 0) {
+        message.textContent = "Aucune mesure valide.";
+        informations.textContent = "";
+        return;
+    }
+
+    const gauche = 75;
+    const droite = 865;
+    const haut = 30;
+    const bas = 365;
+
+    const largeur = droite - gauche;
+    const hauteur = bas - haut;
+
+    const tempsMin = Math.min(...valides.map(p => p.temps_s));
+    const tempsMax = Math.max(...valides.map(p => p.temps_s));
+
+    const pressions = valides.flatMap(p => [
+        p.capteur_1_mbar,
+        p.capteur_2_mbar,
+        p.moyenne_mbar
+    ]);
+
+    const pressionMin = Math.min(0, ...pressions);
+    const pressionMax = Math.max(1, ...pressions);
+
+    const tempsEchelle = Math.max(0.001, tempsMax - tempsMin);
+    const pressionEchelle = Math.max(0.001, pressionMax - pressionMin);
+
+    function x(temps) {
+        return gauche + (temps - tempsMin) / tempsEchelle * largeur;
+    }
+
+    function y(pression) {
+        return bas - (pression - pressionMin) / pressionEchelle * hauteur;
+    }
+
+    // Grille horizontale et graduation des pressions
+    for (let i = 0; i <= 5; i++) {
+
+        const pression = pressionMin + (pressionEchelle * i / 5);
+        const yy = y(pression);
+
+        elementSVG("line", {
+            x1: gauche,
+            y1: yy,
+            x2: droite,
+            y2: yy,
+            stroke: "#29475a",
+            "stroke-width": 1
+        });
+
+        elementSVG("text", {
+            x: gauche - 12,
+            y: yy + 5,
+            fill: "#bdd1de",
+            "font-size": 14,
+            "text-anchor": "end"
+        }, pression.toFixed(1));
+    }
+
+    // Grille verticale et graduation du temps
+    for (let i = 0; i <= 6; i++) {
+
+        const temps = tempsMin + (tempsEchelle * i / 6);
+        const xx = x(temps);
+
+        elementSVG("line", {
+            x1: xx,
+            y1: haut,
+            x2: xx,
+            y2: bas,
+            stroke: "#29475a",
+            "stroke-width": 1
+        });
+
+        elementSVG("text", {
+            x: xx,
+            y: bas + 25,
+            fill: "#bdd1de",
+            "font-size": 14,
+            "text-anchor": "middle"
+        }, temps.toFixed(1));
+    }
+
+    // Tracé des trois courbes
+    const series = [
+        ["capteur_1_mbar", "#00bfff"],
+        ["capteur_2_mbar", "#32e69c"],
+        ["moyenne_mbar", "#ffce45"]
+    ];
+
+    for (const [champ, couleur] of series) {
+
+        const coordonnees = valides.map(p =>
+            x(p.temps_s).toFixed(2) + "," +
+            y(p[champ]).toFixed(2)
+        ).join(" ");
+
+        elementSVG("polyline", {
+            points: coordonnees,
+            fill: "none",
+            stroke: couleur,
+            "stroke-width": 2.5,
+            "stroke-linejoin": "round"
+        });
+    }
+
+    // Titres des axes
+    elementSVG("text", {
+        x: 470,
+        y: 415,
+        fill: "#e8f4ff",
+        "font-size": 16,
+        "text-anchor": "middle"
+    }, "Temps (s)");
+
+    elementSVG("text", {
+        x: 20,
+        y: 205,
+        transform: "rotate(-90 20 205)",
+        fill: "#e8f4ff",
+        "font-size": 16,
+        "text-anchor": "middle"
+    }, "Pression (mbar)");
+
+    message.textContent = "Acquisition simulée — aucune mesure physique";
+
+    informations.textContent =
+        valides.length + " points de mesure | " +
+        "Durée : " + tempsMax.toFixed(1) + " s";
+}
+
+async function chargerAcquisition() {
+
+    const nom = selection.value;
+
+    const lienCSV = document.getElementById("telecharger");
+
+    if (lienCSV) {
+        lienCSV.href = nom
+            ? "/telecharger?fichier=" + encodeURIComponent(nom)
+            : "#";
+    }
+
+    if (!nom) {
+        return;
+    }
+
+    message.textContent = "Chargement des courbes...";
+
+    try {
+        const reponse = await fetch(
+            "/api/acquisition?fichier=" + encodeURIComponent(nom),
+            {cache: "no-store"}
+        );
+
+        if (!reponse.ok) {
+            throw new Error("Lecture impossible");
+        }
+
+        const donnees = await reponse.json();
+
+        tracer(donnees.points);
+
+    } catch (erreur) {
+        graphique.replaceChildren();
+        message.textContent = "Erreur : " + erreur.message;
+        informations.textContent = "";
+    }
+}
+
+async function chargerListe() {
+
+    try {
+        const reponse = await fetch(
+            "/api/acquisitions",
+            {cache: "no-store"}
+        );
+
+        if (!reponse.ok) {
+            throw new Error("Liste indisponible");
+        }
+
+        const donnees = await reponse.json();
+
+        selection.replaceChildren();
+
+        for (const nom of donnees.acquisitions) {
+            const option = document.createElement("option");
+            option.value = nom;
+            option.textContent = nom;
+            selection.appendChild(option);
+        }
+
+        if (donnees.acquisitions.length > 0) {
+
+            const parametres = new URLSearchParams(
+                window.location.search
+            );
+
+            const fichierDemande = parametres.get("fichier");
+
+            if (
+                fichierDemande &&
+                donnees.acquisitions.includes(fichierDemande)
+            ) {
+                selection.value = fichierDemande;
+            }
+
+            await chargerAcquisition();
+
+        } else {
+            message.textContent = "Aucune acquisition disponible.";
+        }
+
+    } catch (erreur) {
+        message.textContent = "Erreur : " + erreur.message;
+    }
+}
+
+selection.addEventListener("change", chargerAcquisition);
+
+chargerListe();
+
+</script>
+
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manomètres — Banc de vérification</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#071421;color:#e8f4ff;font:16px system-ui,sans-serif}
+header{background:#10283b;padding:22px;text-align:center;border-bottom:1px solid #28516b}h1{font-size:24px;margin:0}header p{margin:6px 0 0;color:#9ca3af}
+main{max-width:1180px;margin:auto;padding:20px}a{color:#00d9ff;text-decoration:none}nav{display:flex;gap:18px;margin-bottom:20px;flex-wrap:wrap}
+section{background:#10283b;border:1px solid #28516b;border-radius:12px;padding:22px;margin-bottom:18px}
+h2{font-size:20px;margin-top:0}.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}.toolbar h2{margin:0 auto 0 0}
+input,select,textarea,button{font:inherit;border:1px solid #28516b;border-radius:7px;padding:10px;color:#e8f4ff;background:#071421}button{background:#28516b;cursor:pointer;font-weight:600}button.primary{background:#007b92;color:#fff;border-color:#007b92}button.archive{color:#fbbf24}button:disabled{opacity:.55;cursor:default}
+input:focus,select:focus,textarea:focus,button:focus{outline:2px solid #22d3ee;outline-offset:2px}label{display:flex;flex-direction:column;gap:6px;font-size:14px;color:#cbd5e1}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:15px}.wide{grid-column:1/-1}small,.muted{color:#9ca3af}.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:720px}th,td{text-align:left;padding:12px 9px;border-bottom:1px solid #28516b}th{font-size:13px;color:#9ca3af}td button{font-size:13px;padding:7px 9px}.ok{color:#34d399}.warn{color:#fbbf24}.error{color:#fca5a5}.actions{display:flex;gap:8px;flex-wrap:wrap}#message{min-height:1.5em;margin:10px 0}#editor[hidden]{display:none}
+</style></head>
+<body><header><h1>BANC DE MANOMÈTRES</h1><p>Registre des instruments</p></header>
+<main><nav><a href="/">← Accueil</a><a href="/commandes">Commandes du banc</a><a href="/selection-instruments">Sélection des instruments</a><a href="/essais">Historique des essais</a></nav>
+<section><div class="toolbar"><h2>Manomètres enregistrés</h2><button id="ajouter" class="primary">+ Ajouter un instrument</button></div>
+<div class="toolbar"><label>Recherche<input id="recherche" placeholder="Référence, modèle, série…"></label><label>Type<select id="filtre"><option value="">Tous</option><option value="TEST">À vérifier</option><option value="REFERENCE">Référence</option></select></label><label>État<select id="filtreEtat"><option value="actif">Actifs</option><option value="archive">Archivés</option><option value="">Tous</option></select></label></div>
+<div class="tablewrap"><table><thead><tr><th>Référence</th><th>Instrument</th><th>Type</th><th>Plage (mbar)</th><th>Étalonnage</th><th>Actions</th></tr></thead><tbody id="lignes"></tbody></table></div>
+<p id="message" role="status" aria-live="polite"></p><small>Les références des anciens essais restent inchangées. Enregistrer leur fiche uniquement après avoir identifié l'instrument correspondant.</small></section>
+<section id="editor" hidden><h2 id="titreFiche">Nouvel instrument</h2>
+<form id="fiche"><div class="grid">
+<label>Numéro (1–999)<input id="numero" type="number" min="1" max="999" step="1" required></label>
+<label>Type<select id="type"><option value="TEST">Manomètre à vérifier</option><option value="REFERENCE">Instrument de référence</option></select></label>
+<label>Fabricant<input id="fabricant" maxlength="120"></label><label>Modèle<input id="modele" maxlength="120"></label><label>Numéro de série<input id="serie" maxlength="120"></label>
+<label>Pression minimale (mbar)<input id="min_mbar" type="number" step="any" value="0" required></label>
+<label>Pression maximale (mbar)<input id="max_mbar" type="number" step="any" required></label>
+<label>Résolution (mbar)<input id="resolution_mbar" type="number" step="any" min="0" required></label>
+<label>Tolérance absolue (± mbar, facultative)<input id="tolerance_mbar" type="number" step="any" min="0"></label>
+<label>Date d'étalonnage<input id="date_etalonnage" type="date"></label><label>Valide jusqu'au<input id="validite_etalonnage" type="date"></label>
+<label>Référence du certificat<input id="certificat" maxlength="120"></label>
+<label class="wide">Notes<textarea id="notes" rows="3" maxlength="1000"></textarea></label>
+</div><p class="muted">Renseigner les caractéristiques réelles de l'instrument. Une date ou un certificat saisi ne constitue pas une validation métrologique automatique.</p>
+<div class="actions"><button type="submit" class="primary" id="sauver">Enregistrer</button><button type="button" id="annuler">Annuler</button></div></form></section>
+</main><script>
+"use strict";
+const $=id=>document.getElementById(id);
+let instruments=[], edition=null, busy=false;
+const texts=["fabricant","modele","serie","date_etalonnage","validite_etalonnage","certificat","notes"];
+const nums=["min_mbar","max_mbar","resolution_mbar","tolerance_mbar"];
+function msg(t,err=false){$("message").textContent=t;$("message").className=err?"error":"ok";}
+async function requete(d){const r=await fetch("/api/manometres",d?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(d)}:{cache:"no-store"});const data=await r.json();if(!r.ok)throw Error(data.erreur||"Requête refusée");return data;}
+function td(tr,t,cls){const x=tr.insertCell();x.textContent=t;if(cls)x.className=cls;return x;}
+function bouton(cell,txt,fn,cls){const b=document.createElement("button");b.type="button";b.textContent=txt;b.onclick=fn;if(cls)b.className=cls;cell.append(b);}
+function rendu(){const tbody=$("lignes");tbody.replaceChildren();const q=$("recherche").value.toLowerCase(),type=$("filtre").value,etat=$("filtreEtat").value;
+const rows=instruments.filter(f=>(!type||f.type===type)&&(!etat||(etat==="actif")===Boolean(f.actif))&&[f.id,f.fabricant,f.modele,f.serie].join(" ").toLowerCase().includes(q));
+for(const f of rows){const tr=tbody.insertRow();td(tr,f.id);td(tr,[f.fabricant,f.modele,f.serie].filter(Boolean).join(" · ")||"Non renseigné");td(tr,f.type==="REFERENCE"?"Référence":"À vérifier");td(tr,f.min_mbar+" – "+f.max_mbar);td(tr,f.validite_etalonnage||"Non renseigné",f.validite_etalonnage&&f.validite_etalonnage<new Date().toISOString().slice(0,10)?"warn":"");
+const c=tr.insertCell();c.className="actions";if(f.actif){bouton(c,"Modifier",()=>ouvrir(f));bouton(c,"Archiver",()=>etatFiche(f,"archiver"),"archive");}else bouton(c,"Restaurer",()=>etatFiche(f,"restaurer"));}
+if(!rows.length){const tr=tbody.insertRow();const c=td(tr,"Aucun instrument correspondant.","muted");c.colSpan=6;}}
+async function charger(){try{instruments=(await requete()).instruments;rendu();}catch(e){msg(e.message,true);}}
+function ouvrir(f=null){edition=f;$("fiche").reset();$("numero").disabled=!!f;$("type").disabled=!!f;$("titreFiche").textContent=f?"Modifier "+f.id:"Nouvel instrument";if(f){$("numero").value=Number(f.id.slice(5));$("type").value=f.type;for(const k of [...texts,...nums])$(k).value=f[k]??"";} $("editor").hidden=false;$("editor").scrollIntoView({behavior:"smooth"});}
+function fermer(){$("editor").hidden=true;edition=null;}
+async function action(d){if(busy)return false;busy=true;$("sauver").disabled=true;try{await requete(d);await charger();msg("Fiche enregistrée.");return true;}catch(e){msg(e.message,true);alert(e.message);return false;}finally{busy=false;$("sauver").disabled=false;}}
+async function etatFiche(f,a){if(confirm((a==="archiver"?"Archiver ":"Restaurer ")+f.id+" ? Les anciens essais seront conservés.")){await action({action:a,id:f.id,revision:f.revision});}}
+$("fiche").onsubmit=async e=>{e.preventDefault();const d={action:edition?"modifier":"creer",id:"MANO-"+String(Number($("numero").value)).padStart(3,"0"),type:$("type").value};
+if(edition)d.revision=edition.revision;for(const k of texts)d[k]=$(k).value;for(const k of nums)d[k]=$(k).value===""?null:Number($(k).value);
+if(await action(d))fermer();};
+$("ajouter").onclick=()=>ouvrir();$("annuler").onclick=fermer;for(const k of ["recherche","filtre","filtreEtat"])$(k).addEventListener("input",rendu);charger();
+</script></body></html>

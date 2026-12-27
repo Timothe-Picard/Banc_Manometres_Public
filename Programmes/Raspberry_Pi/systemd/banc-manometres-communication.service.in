@@ -1,0 +1,14 @@
+[Unit]
+Description=Banc de manometres - communication
+After=basic.target
+
+[Service]
+Type=simple
+User=@UTILISATEUR@
+WorkingDirectory=@RACINE@/communication
+ExecStart=@PYTHON@ -u @RACINE@/communication/service_communication.py --uart
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

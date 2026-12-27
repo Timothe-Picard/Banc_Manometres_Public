@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mode pédagogique</title>
+<style>
+body{background:#071421;color:#e8f4ff;font:16px Arial;max-width:900px;margin:24px auto;padding:16px}
+section{background:#10283b;border:1px solid #28516b;border-radius:12px;padding:20px;margin:16px 0}
+.grille{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
+.val{color:#00d9ff;font-weight:bold}
+a{color:#00d9ff}
+
+/* MODE_MANUEL_WEB_V1 */
+.manuel-ligne{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #28516b;flex-wrap:wrap}
+.manuel-ligne strong{flex:1;min-width:110px}
+.manuel-etat{min-width:80px;text-align:right;font-weight:bold;color:#91a8b8}
+.manuel-etat.on{color:#ffd447}.manuel-etat.off{color:#e8f4ff}
+.manuel-btn{font:inherit;font-weight:bold;cursor:pointer;border:1px solid #00c8e8;background:#173c54;color:#e8f4ff;border-radius:8px;min-width:70px;padding:10px 16px}
+.manuel-btn:disabled{opacity:.42;cursor:not-allowed}
+.manuel-btn:not(:disabled):hover{background:#1d516f}
+.manuel-stop{margin-top:16px;width:100%;background:#a52e40;border-color:#ff5263;color:white}
+.manuel-stop:not(:disabled):hover{background:#c0364b}
+.manuel-note{font-size:14px;color:#91a8b8;line-height:1.45}
+.manuel-verrou{font-weight:bold;color:#ffd447}
+.manuel-verrou.ok{color:#00e69a}.manuel-verrou.erreur{color:#ff5263}
+#manuel-retour{min-height:20px;overflow-wrap:anywhere}
+
+</style>
+<a href="/">← Accueil</a>
+<h1>Mode pédagogique</h1>
+<div style="margin:20px 0;text-align:center">
+    <a href="/cycles-virtuels" style="
+        display:inline-flex;
+        align-items:center;
+        justify-content:center;
+        width:260px;
+        max-width:100%;
+        height:56px;
+        box-sizing:border-box;
+        background:#173c54;
+        border:1px solid #00c8e8;
+        color:#e8f4ff;
+        border-radius:8px;
+        font-weight:bold;
+        text-decoration:none;">
+        Cycles virtuels
+    </a>
+</div>
+
+<div class="grille">
+<section><h2>Honeywell</h2><p id="h">—</p></section>
+<section><h2>MPX2050DP</h2><p id="m">—</p></section>
+</div>
+<section>
+<h2>Régulation</h2>
+<p>Consigne <span class="val" id="c">—</span></p>
+<p>Moyenne <span class="val" id="p">—</span></p>
+<p>Erreur consigne − moyenne <span class="val" id="e">—</span></p>
+</section>
+<section id="manuel">
+<h2>Commande manuelle des sorties</h2>
+<p id="manuel-verrou" class="manuel-verrou">État indisponible</p>
+<p class="manuel-note">Autorisation uniquement depuis le TFT. Essai électrique, actionneurs isolés du circuit pneumatique. Une seule sortie à la fois, 5 s maximum.</p>
+<div class="manuel-ligne"><strong>Pompe</strong><span id="manuel-etat-1" class="manuel-etat">—</span><button type="button" class="manuel-btn" data-on="1" disabled>ON</button><button type="button" class="manuel-btn" data-off="1" disabled>OFF</button></div>
+<div class="manuel-ligne"><strong>Électrovanne 1</strong><span id="manuel-etat-2" class="manuel-etat">—</span><button type="button" class="manuel-btn" data-on="2" disabled>ON</button><button type="button" class="manuel-btn" data-off="2" disabled>OFF</button></div>
+<div class="manuel-ligne"><strong>Électrovanne 2</strong><span id="manuel-etat-4" class="manuel-etat">—</span><button type="button" class="manuel-btn" data-on="4" disabled>ON</button><button type="button" class="manuel-btn" data-off="4" disabled>OFF</button></div>
+<div class="manuel-ligne"><strong>Électrovanne 3</strong><span id="manuel-etat-8" class="manuel-etat">—</span><button type="button" class="manuel-btn" data-on="8" disabled>ON</button><button type="button" class="manuel-btn" data-off="8" disabled>OFF</button></div>
+<p>Temps restant (dernier état reçu) : <span class="val" id="manuel-temps">—</span></p>
+<p id="manuel-defaut" role="status"></p>
+<button type="button" id="manuel-stop" class="manuel-btn manuel-stop">STOP — Couper et verrouiller les sorties</button>
+<p id="manuel-retour" role="status" aria-live="polite"></p>
+<p class="manuel-note">ON/OFF : commande logique rapportée par l’ATmega, sans retour physique. Le STOP Web ne remplace pas un arrêt matériel.</p>
+</section>
+<p id="etat" role="status">Connexion…</p>
+<script>
+const el=id=>document.getElementById(id);
+const fmt=v=>typeof v==='number' && Number.isFinite(v)?v.toFixed(2):'—';
+function capteur(id,v){
+ if(!v){el(id).textContent='Mesure indisponible';return;}
+ const tension=typeof v.adc==='number'?(v.adc*5.08/1023).toFixed(3):'—';
+ el(id).textContent='ADC : '+v.adc+' / 1023 · Tension estimée : '+tension+
+ ' V · Pression : '+(v.valide?fmt(v.pression_mbar)+' mbar':'indisponible');
+}
+
+// MODE_MANUEL_WEB_V1
+const manuelBits={1:'MAN_POMPE',2:'MAN_EV1',4:'MAN_EV2',8:'MAN_EV3'};
+let manuelGeneration=0, manuelEnvoi=false, manuelDernier=null;
+let manuelIdAttendu=null, manuelErreur='', manuelDateRequete=0;
+
+function afficherManuel(data){
+    manuelDernier=data||null;
+    const e=data?.etat, r=data?.commande;
+    const frais=!!e && e.disponible===true && Number.isInteger(e.applique);
+    const pending=r && ['EN_ATTENTE','EN_COURS'].includes(r.etat);
+
+    if(manuelIdAttendu && r?.id===manuelIdAttendu && !pending){
+        manuelIdAttendu=null;
+    }else if(manuelIdAttendu && r?.id!==manuelIdAttendu &&
+             Date.now()-manuelDateRequete>4000){
+        manuelIdAttendu=null;
+        manuelErreur='Résultat de la demande non confirmé ; vérifier l’état reçu.';
+    }
+
+    const bloque=manuelEnvoi || pending || !!manuelIdAttendu;
+    const autorise=frais && e.autorise===true;
+    const activation=autorise && e.etat==='AUTORISE' && e.applique===0 && e.mesure_valide===true && !bloque;
+
+    const titre=el('manuel-verrou');
+    titre.className='manuel-verrou';
+    if(!frais){
+        titre.textContent='État indisponible';
+        titre.classList.add('erreur');
+    }else if(e.etat==='DEFAUT'){
+        titre.textContent='Défaut — réinitialisation depuis le TFT';
+        titre.classList.add('erreur');
+    }else if(autorise){
+        titre.textContent=e.etat==='ACTIF'?'Sortie active — autorisation TFT':'Autorisé depuis le TFT';
+        titre.classList.add('ok');
+    }else{
+        titre.textContent='Verrouillé — autoriser depuis le TFT';
+    }
+
+    for(const bit of [1,2,4,8]){
+        const etat=el('manuel-etat-'+bit), actif=frais && e.applique===bit;
+        etat.className='manuel-etat'+(frais?(actif?' on':' off'):'');
+        etat.textContent=frais?(actif?'ON':'OFF'):'—';
+        document.querySelector('[data-on="'+bit+'"]').disabled=!activation;
+        document.querySelector('[data-off="'+bit+'"]').disabled=!(autorise && actif && !bloque);
+    }
+    el('manuel-temps').textContent=frais && e.etat==='ACTIF' && Number.isFinite(e.reste_ms)
+        ?(e.reste_ms/1000).toFixed(1)+' s':'—';
+    el('manuel-defaut').textContent=e?.defaut?'Défaut : '+e.defaut:'';
+    const retour=el('manuel-retour');
+    if(manuelEnvoi)retour.textContent='Envoi de la demande…';
+    else if(manuelErreur)retour.textContent=manuelErreur;
+    else if(pending || manuelIdAttendu)retour.textContent='Attente de confirmation ATmega…';
+    else if(!data)retour.textContent='Connexion indisponible — état non confirmé.';
+    else if(r?.etat==='ERREUR')retour.textContent='Dernière demande refusée : '+(r.message||'erreur');
+    else if(r?.etat==='SUCCES')retour.textContent='Dernière demande acceptée par l’ATmega ; vérifier les états ci-dessus.';
+    else retour.textContent='';
+}
+
+async function envoyerManuel(nom){
+    if(nom!=='MAN_STOP' && manuelEnvoi)return;
+    const generation=++manuelGeneration;
+    manuelEnvoi=true;
+    manuelIdAttendu=null;
+    manuelErreur='';
+    afficherManuel(null);
+    const controleur=new AbortController();
+    const timeout=setTimeout(()=>controleur.abort(),4500);
+    try{
+        const r=await fetch('/api/supervision/manuel',{
+            method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({commande:nom}),cache:'no-store',signal:controleur.signal
+        });
+        const j=await r.json();
+        if(generation!==manuelGeneration)return;
+        if(!r.ok || j.succes!==true || typeof j.id!=='string')throw Error(j.erreur||'Demande refusée');
+        manuelIdAttendu=j.id;
+        manuelDateRequete=Date.now();
+    }catch(err){
+        if(generation===manuelGeneration){
+            manuelErreur=err.name==='AbortError'?'Réponse non confirmée — vérifier l’état, aucun renvoi automatique.':String(err.message||err);
+        }
+    }finally{
+        clearTimeout(timeout);
+        if(generation===manuelGeneration){
+            manuelEnvoi=false;
+            afficherManuel(null);
+        }
+    }
+}
+
+for(const b of document.querySelectorAll('[data-on]')){
+    b.addEventListener('click',()=>envoyerManuel(manuelBits[b.dataset.on]));
+}
+for(const b of document.querySelectorAll('[data-off]')){
+    b.addEventListener('click',()=>envoyerManuel('MAN_OFF'));
+}
+el('manuel-stop').addEventListener('click',()=>envoyerManuel('MAN_STOP'));
+
+async function actualiser(){
+ const generationManuel=manuelGeneration;
+ const ctrl=new AbortController();
+ const delai=setTimeout(()=>ctrl.abort(),4000);
+ try{
+  const r=await fetch('/api/supervision/etat',{cache:'no-store',signal:ctrl.signal});
+  if(!r.ok)throw Error();
+  const d=await r.json(), m=d.mesures;
+  if(generationManuel===manuelGeneration)afficherManuel(d.manuel);
+  capteur('h',m?.honeywell);
+  capteur('m',m?.mpx2050dp);
+  const p=m?.moyenne_valide?m.pression_moyenne_mbar:null;
+  el('c').textContent=fmt(d.consigne)+' mbar';
+  el('p').textContent=fmt(p)+' mbar';
+  el('e').textContent=fmt(p!==null && typeof d.consigne==='number'?d.consigne-p:null)+' mbar';
+  el('etat').textContent=m?'Mesures reçues · référence ADC estimée à 5,08 V':'Mesures indisponibles';
+ }catch(e){
+  for(const id of ['h','m','c','p','e'])el(id).textContent='—';
+  el('etat').textContent='Connexion indisponible';
+  if(generationManuel===manuelGeneration)afficherManuel(null);
+ }finally{clearTimeout(delai);}
+}
+async function boucle(){await actualiser();setTimeout(boucle,1000);}
+boucle();
+</script>
+</html>

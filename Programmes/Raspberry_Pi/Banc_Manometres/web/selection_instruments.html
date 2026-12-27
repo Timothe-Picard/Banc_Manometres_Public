@@ -1,0 +1,29 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sélection des instruments</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#071421;color:#e8f4ff;font:16px Arial,sans-serif}header{text-align:center;background:#10283b;border-bottom:1px solid #28516b;padding:22px}header h1{font-size:23px;margin:0}header p{margin:8px 0 0;color:#a6bbc9}main{max-width:980px;margin:auto;padding:20px}a{color:#00d9ff;text-decoration:none}nav{display:flex;gap:20px;margin:0 0 20px;flex-wrap:wrap}section{background:#10283b;border:1px solid #28516b;border-radius:12px;padding:20px;margin:0 0 15px}h2{font-size:20px;margin:0 0 16px}.line{display:flex;gap:12px;align-items:center;padding:11px 8px;border-bottom:1px solid #28516b;cursor:pointer}.line input{width:19px;height:19px;accent-color:#00c8e8}.line span{flex:1}.line small{display:block;color:#a6bbc9;margin-top:4px}button{background:#00c8e8;color:#071421;border:0;border-radius:7px;padding:12px;font:inherit;font-weight:bold;cursor:pointer}button.secondary{color:#e8f4ff;border:1px solid #28516b;background:#173c54}button:disabled{opacity:.5;cursor:default}.actions{display:flex;gap:10px;flex-wrap:wrap}#message{min-height:1.5em;color:#00d9ff}.err{color:#ff8790!important}.muted{color:#a6bbc9}#plage{font-weight:bold;color:#00d9ff}input:focus,button:focus{outline:2px solid #00d9ff;outline-offset:3px}
+</style></head><body><header><h1>BANC DE MANOMÈTRES</h1><p>Sélection des instruments</p></header>
+<main><nav><a href="/">← Accueil</a><a href="/manometres">Registre des manomètres</a><a href="/commandes">Commandes du banc</a></nav>
+<section><h2>Manomètre de référence</h2><div id="references"></div></section>
+<section><h2>Manomètres à vérifier <span id="compteur" class="muted"></span></h2><div id="tests"></div></section>
+<section><h2>Préparation</h2><p id="plage">—</p><p class="muted">Plage de mesure commune, pas une pression maximale admissible ni une autorisation de mise sous pression.</p><div class="actions"><button id="sauver">Enregistrer la sélection</button><button class="secondary" id="vider">Effacer la sélection</button><button class="secondary" id="recharger">Recharger</button></div><p id="message" role="status"></p><small class="muted">Cette préparation est partagée avec le TFT. Aucun cycle ne démarre depuis cette page.</small></section></main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+let state=null,busy=false;
+function msg(t,err=false){$("message").textContent=t;$("message").className=err?"err":"";}
+async function req(d){const r=await fetch("/api/selection-instruments",d?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(d)}:{cache:"no-store"});const data=await r.json();if(!r.ok)throw Error(data.erreur||"Requête refusée");return data;}
+function choisis(){return Array.from($("tests").querySelectorAll("input:checked")).map(el=>el.value);}
+function ref(){return $("references").querySelector("input:checked")?.value||null;}
+function actualiser(){const ids=[ref(),...choisis()].filter(Boolean);const fiches=state.instruments.filter(f=>ids.includes(f.id));
+$("compteur").textContent=choisis().length+" / 7";
+const lo=Math.max(0,...fiches.map(f=>f.min_mbar)),hi=Math.min(300,...fiches.map(f=>f.max_mbar));
+$("plage").textContent=!fiches.length?"Plage commune : —":lo>hi?"Plages incompatibles":"Plage commune : "+lo+" à "+hi+" mbar";
+$("sauver").disabled=busy||!ref()||!choisis().length||choisis().length>7||lo>hi;
+$("vider").disabled=busy||!state.selection.revision||(!state.selection.reference&&!state.selection.tests.length);
+}
+function ligne(f,zone,type,sel){const l=document.createElement("label");l.className="line";const i=document.createElement("input");i.type=type;i.name=zone;i.value=f.id;i.checked=sel;l.append(i);const s=document.createElement("span");s.textContent=f.id+" · "+([f.fabricant,f.modele,f.serie].filter(Boolean).join(" ")||"Instrument");const sm=document.createElement("small");sm.textContent=f.min_mbar+" – "+f.max_mbar+" mbar"+(f.type==="REFERENCE"?" · Validité déclarée : "+(f.validite_etalonnage||"non renseignée"):"");s.append(sm);l.append(s);$(zone).append(l);i.onchange=()=>{if(zone==="tests"&&choisis().length>7){i.checked=false;msg("Sept manomètres au maximum.",true);}actualiser();};}
+function afficher(){for(const z of ["references","tests"])$(z).replaceChildren();for(const f of state.instruments){const isRef=f.type==="REFERENCE";ligne(f,isRef?"references":"tests",isRef?"radio":"checkbox",isRef?state.selection.reference===f.id:state.selection.tests.includes(f.id));}for(const [z,t] of [["references","Aucun instrument de référence actif."],["tests","Aucun manomètre à vérifier actif."]])if(!$(z).children.length){const p=document.createElement("p");p.textContent=t;p.className="muted";$(z).append(p);}actualiser();msg(state.valide?"Sélection enregistrée · révision "+state.selection.revision:state.raisons.join(" · "),!state.valide&&state.selection.revision>0);}
+async function charger(){try{state=await req();afficher();}catch(e){msg(e.message,true);$("sauver").disabled=true;$("vider").disabled=true;}}
+async function sauver(vide=false){if(!state||busy)return;busy=true;actualiser();const d={revision:state.selection.revision,reference:vide?null:ref(),tests:vide?[]:choisis(),revisions:Object.fromEntries(state.instruments.map(f=>[f.id,f.revision]))};try{state=await req(d);afficher();msg(vide?"Sélection effacée.":"Sélection enregistrée.");}catch(e){msg(e.message,true);}finally{busy=false;actualiser();}}
+$("sauver").disabled=true;$("vider").disabled=true;$("sauver").onclick=()=>sauver();$("vider").onclick=()=>{if(confirm("Effacer la préparation commune ?"))sauver(true);};$("recharger").onclick=()=>{if(!busy)charger();};charger();
+</script></body></html>

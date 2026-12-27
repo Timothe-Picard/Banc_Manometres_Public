@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Banc de manomètres — Historique</title>
+<style>
+:root{color-scheme:dark;font-family:Arial,sans-serif;background:#081522;color:#e8f4ff}
+*{box-sizing:border-box}body{margin:0}header{background:#10283c;border-bottom:2px solid #00c8e8;padding:22px;text-align:center}
+h1{color:#00d9f5;margin:0}main{max-width:1450px;margin:26px auto;padding:0 20px}
+a{color:#00d9f5;text-decoration:none}.carte{background:#10283c;border:1px solid #28516b;border-radius:12px;padding:20px;margin-top:18px}
+.outils{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:18px 0}input[type=search],select{background:#091b2b;border:1px solid #28516b;color:white;padding:11px;border-radius:7px}
+input[type=search]{flex:1;min-width:210px}.bouton{border:1px solid #00c8e8;background:#00c8e8;color:#081522;border-radius:7px;padding:10px 14px;font-weight:bold;cursor:pointer}
+.bouton:disabled{opacity:.42;cursor:not-allowed}.secondaire{background:transparent;color:#00d9f5}.danger{background:#8c2635;border-color:#e05a6d;color:white}
+.tableau{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:860px}th,td{text-align:left;padding:13px 10px;border-bottom:1px solid #28516b;white-space:nowrap}th{color:#00d9f5;font-size:13px}
+tr:hover{background:#193b53}.clic{cursor:pointer}.badge{display:inline-block;border-radius:5px;padding:4px 9px;font-size:12px;font-weight:bold;background:#27583f;color:#83ffd0}
+.simulation{background:#6b5429;color:#ffe4a0}.muted{color:#9bb4c9;font-size:13px}.pages{display:flex;align-items:center;justify-content:center;gap:15px;margin-top:16px}
+.msg{margin:12px 0;min-height:1.5em}.ligne-actions{display:flex;gap:8px}.petit{padding:7px 10px}
+
+/* =========================================
+   CASES DE SELECTION AGRANDIES
+   ========================================= */
+
+input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
+
+    margin: 0;
+    padding: 0;
+
+    border: 2px solid #6c93aa;
+    border-radius: 5px;
+
+    background: #091b2b;
+    cursor: pointer;
+
+    vertical-align: middle;
+    position: relative;
+}
+
+input[type="checkbox"]:checked {
+    background: #00c8e8;
+    border-color: #00c8e8;
+}
+
+input[type="checkbox"]:checked::after {
+    content: "✓";
+    position: absolute;
+    top: -3px;
+    left: 3px;
+    color: #081522;
+    font-size: 19px;
+    font-weight: bold;
+}
+
+input[type="checkbox"]:focus-visible {
+    outline: 3px solid #ffffff;
+    outline-offset: 3px;
+}
+
+
+</style></head><body>
+<header><h1>⚙️ BANC DE MANOMÈTRES</h1><p class="muted">Historique des acquisitions et des essais</p></header>
+<main><a href="/">← Tableau de bord</a><section class="carte"><h2>📋 Historique</h2>
+<div class="outils"><input type="search" id="recherche" placeholder="Rechercher un manomètre, une date ou un essai…">
+<select id="type"><option value="tous">Tous les types</option><option value="reel">Acquisitions réelles</option><option value="simulation">Simulations</option></select>
+<button class="bouton secondaire" id="tout">☐ Tout sélectionner (résultats filtrés)</button><button class="bouton danger" id="supprimer" disabled>🗑️ Supprimer la sélection</button></div>
+<div class="tableau"><table><thead><tr><th><input type="checkbox" id="page-select" title="Sélectionner la page affichée"></th><th>Date et heure</th><th>Manomètre</th><th>Type</th><th>Durée</th><th>Statut</th><th>Actions</th></tr></thead><tbody id="liste"></tbody></table></div>
+<div class="pages"><button class="bouton secondaire" id="precedent">← Précédent</button><span id="compteur"></span><button class="bouton secondaire" id="suivant">Suivant →</button></div>
+<div class="msg muted" id="message">Chargement…</div><p class="muted">Les suppressions déplacent les fichiers dans la corbeille du Raspberry Pi, sans effacement définitif. Une confirmation est demandée avant suppression.</p>
+</section></main>
+<script>
+'use strict';
+let essais=[],filtres=[],page=0;const taillePage=20,selection=new Set();
+const $=id=>document.getElementById(id);
+const reel=e=>e.simulation===false||String(e.identifiant||'').startsWith('ACQ-');
+function dateFr(s){if(!s)return '—';const d=new Date(s);return Number.isNaN(d.getTime())?s:d.toLocaleString('fr-BE',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});}
+function duree(e){return Number.isFinite(Number(e.duree_s))&&e.duree_s!==null&&e.duree_s!==undefined?Number(e.duree_s).toFixed(1)+' s':'—';}
+function td(tr,t){const c=document.createElement('td');c.textContent=t;tr.append(c);return c;}
+function lienFiche(id){location.href='/fiche-acquisition?id='+encodeURIComponent(id);}
+function filtrer(){const q=$('recherche').value.trim().toLowerCase(),type=$('type').value;
+filtres=essais.filter(e=>(type==='tous'||(type==='reel')===reel(e))&&[e.identifiant,e.reference_manometre,e.operateur,e.date_creation,e.statut].join(' ').toLowerCase().includes(q));
+page=Math.min(page,Math.max(0,Math.ceil(filtres.length/taillePage)-1));dessiner();}
+function dessiner(){const table=$('liste');table.replaceChildren();const visibles=filtres.slice(page*taillePage,(page+1)*taillePage);
+for(const e of visibles){const tr=document.createElement('tr');const check=td(tr,'');const cb=document.createElement('input');cb.type='checkbox';cb.checked=selection.has(e.identifiant);cb.setAttribute('aria-label','Sélectionner '+e.identifiant);cb.addEventListener('change',()=>{cb.checked?selection.add(e.identifiant):selection.delete(e.identifiant);majBoutons();});check.append(cb);
+tr.className='clic';tr.title=e.identifiant;td(tr,dateFr(e.date_creation));td(tr,e.reference_manometre||'—');const typ=td(tr,'');const badge=document.createElement('span');badge.className='badge'+(reel(e)?'':' simulation');badge.textContent=reel(e)?({REGULATION:'Régulation',ETANCHEITE:'Étanchéité',MULTIPALIERS:e.type_essai||'Multipaliers'}[e.type_cycle]||(e.type_cycle?'Cycle réel':'Acquisition')):'Simulation';typ.append(badge);td(tr,duree(e));td(tr,e.statut||'—');const actions=td(tr,'');const bar=document.createElement('div');bar.className='ligne-actions';
+const voir=document.createElement('button');voir.className='bouton petit';voir.textContent='👁 Voir';voir.addEventListener('click',ev=>{ev.stopPropagation();lienFiche(e.identifiant);});
+const del=document.createElement('button');del.className='bouton petit danger';del.textContent='🗑';del.title='Mettre dans la corbeille';del.addEventListener('click',ev=>{ev.stopPropagation();supprimerIds([e.identifiant]);});bar.append(voir,del);actions.append(bar);
+tr.addEventListener('click',ev=>{if(ev.target.tagName!=='INPUT'&&ev.target.tagName!=='BUTTON')lienFiche(e.identifiant);});table.append(tr);}
+$('compteur').textContent=filtres.length+' résultat(s) — page '+(page+1)+'/'+Math.max(1,Math.ceil(filtres.length/taillePage));
+$('message').textContent=essais.length+' essais disponibles • '+selection.size+' sélectionné(s)';
+$('precedent').disabled=page===0;$('suivant').disabled=(page+1)*taillePage>=filtres.length;
+$('page-select').checked=visibles.length>0&&visibles.every(e=>selection.has(e.identifiant));majBoutons();}
+function majBoutons(){$('supprimer').disabled=selection.size===0;$('tout').textContent='☑ Tout sélectionner ('+filtres.length+' résultats filtrés)';}
+async function supprimerIds(ids){if(!ids.length)return;const ok=confirm('Déplacer '+ids.length+' essai(s) vers la corbeille ?\nLes CSV et rapports associés seront également déplacés.');if(!ok)return;
+
+try{const r=await fetch('/api/corbeille',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identifiants:ids})});const j=await r.json();if(!r.ok)throw Error(j.erreur||'Suppression refusée');ids.forEach(x=>selection.delete(x));await charger();alert(j.deplaces+' essai(s) déplacé(s) dans la corbeille.');}catch(e){alert('Suppression impossible : '+e.message);}}
+async function charger(){try{const r=await fetch('/api/essais',{cache:'no-store'});if(!r.ok)throw Error('Serveur inaccessible');const data=await r.json();essais=Array.isArray(data.essais)?data.essais:[];filtrer();}catch(e){$('message').textContent='Erreur : '+e.message;}}
+$('recherche').addEventListener('input',()=>{page=0;filtrer();});$('type').addEventListener('change',()=>{page=0;filtrer();});
+$('precedent').onclick=()=>{page--;dessiner();};$('suivant').onclick=()=>{page++;dessiner();};
+$('tout').onclick=()=>{for(const e of filtres)selection.add(e.identifiant);dessiner();};
+$('page-select').onchange=ev=>{for(const e of filtres.slice(page*taillePage,(page+1)*taillePage))ev.target.checked?selection.add(e.identifiant):selection.delete(e.identifiant);dessiner();};
+$('supprimer').onclick=()=>supprimerIds([...selection]);charger();
+</script></body></html>

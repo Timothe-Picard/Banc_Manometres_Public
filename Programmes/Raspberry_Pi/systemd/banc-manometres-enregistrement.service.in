@@ -1,0 +1,14 @@
+[Unit]
+Description=Banc de manometres - enregistrement
+After=banc-manometres-communication.service
+
+[Service]
+Type=simple
+User=@UTILISATEUR@
+WorkingDirectory=@RACINE@
+ExecStart=@PYTHON@ -u @RACINE@/gestion/enregistrement_regulation.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

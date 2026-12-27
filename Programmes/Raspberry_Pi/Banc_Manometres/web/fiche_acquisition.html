@@ -1,0 +1,335 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Banc de manomètres — Détail acquisition</title><style>
+:root{color-scheme:dark;font-family:Arial,sans-serif;background:#081522;color:#e8f4ff}*{box-sizing:border-box}body{margin:0}header{text-align:center;background:#10283c;padding:22px;border-bottom:2px solid #00c8e8}h1{color:#00d9f5;margin:0}
+main{max-width:1200px;margin:24px auto;padding:0 18px}.carte{background:#10283c;border:1px solid #28516b;border-radius:12px;margin:18px 0;padding:22px}a{color:#00d9f5;text-decoration:none}
+.infos{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.info{background:#091b2b;border-radius:7px;padding:13px;overflow-wrap:anywhere}.label{color:#97b1c2;font-size:12px;margin-bottom:7px}.val{font-weight:bold}
+.bouton{display:inline-block;background:#00c8e8;color:#081522;border:0;border-radius:7px;padding:11px 15px;margin:6px 9px 6px 0;font-weight:bold;cursor:pointer}.danger{background:#a62d40;color:white}
+svg{width:100%;height:auto;background:#091b2b;border-radius:8px}.avertissement{color:#ffda72}.legende{color:#9cc1d0;font-size:13px}.stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+</style></head><body><header><h1>⚙️ BANC DE MANOMÈTRES</h1><p>Fiche détaillée de l'acquisition</p></header><main><a href="/essais">← Retour à l'historique</a>
+<section class="carte"><h2 id="titre">Chargement de l'essai…</h2><div class="infos" id="infos"></div></section>
+<section class="carte"><h2>📈 Évolution de la pression</h2><p id="legende" class="legende"></p><svg id="graphe" viewBox="0 0 1100 390" role="img" aria-label="Graphique pression en fonction du temps"></svg><p class="avertissement" id="alerte"></p></section>
+<section class="carte" id="details-paliers" hidden>
+<h2>Chronologie des paliers</h2>
+<p id="resume-paliers"></p>
+<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;text-align:left">
+<thead><tr><th style="padding:9px">Palier / phase</th><th>Consigne</th><th>Début (s)</th><th>Fin (s)</th><th>Durée (s)</th></tr></thead>
+<tbody id="table-paliers"></tbody></table></div>
+<p class="legende" id="note-paliers"></p>
+</section>
+<section class="carte" id="releves-historique" hidden>
+<h2>Relevés individuels des manomètres</h2>
+<div id="releves-historique-contenu"></div>
+<p class="legende">Lectures manuelles et comparaison à la tolérance déclarée. Incertitude et conformité métrologiques non validées.</p>
+</section>
+<section class="carte" id="pilotage" hidden>
+<h2>Commande de la pompe</h2>
+<p class="legende">Rapport cyclique PWM demandé (%) — points échantillonnés à environ 1 Hz, pas une mesure électrique du signal.</p>
+<svg id="graphe-pwm" viewBox="0 0 1100 280" role="img" aria-label="Rapport cyclique PWM en fonction du temps"></svg>
+<h2>Commandes des électrovannes</h2>
+<p class="legende">ON = commande électrique appliquée selon l'ATmega. OFF = commande coupée. Position mécanique non mesurée.</p>
+<svg id="graphe-sorties" viewBox="0 0 1100 300" role="img" aria-label="Commandes échantillonnées des trois électrovannes"></svg>
+<h2>Phases observées</h2>
+<table style="width:100%;text-align:left;border-spacing:8px"><thead><tr><th>Temps</th><th>Phase</th></tr></thead><tbody id="phases"></tbody></table>
+<p class="legende" id="phase-note"></p>
+</section>
+<section class="carte"><h2>📊 Statistiques</h2><div class="stat" id="statistiques"></div></section>
+<section class="carte"><h2>Actions</h2><div id="actions"></div><p id="message" class="avertissement"></p></section></main>
+<script>
+'use strict';const $=id=>document.getElementById(id),id=new URLSearchParams(location.search).get('id');
+const reel=id&&id.startsWith('ACQ-');
+const cycle=id&&id.startsWith('ACQ-CYCLE-');
+function info(container,t,v){const card=document.createElement('div');card.className='info';const a=document.createElement('div');a.className='label';a.textContent=t;const b=document.createElement('div');b.className='val';b.textContent=v===undefined||v===null||v===''?'—':String(v);card.append(a,b);container.append(card);}
+function dateFr(s){if(!s)return '—';const d=new Date(s);return Number.isNaN(d.getTime())?s:d.toLocaleString('fr-BE');}
+function fmt(v){return typeof v==='number'&&Number.isFinite(v)?v.toFixed(2)+' mbar':'—';}
+function bouton(texte,href){const a=document.createElement('a');a.className='bouton';a.textContent=texte;a.href=href;$('actions').append(a);}
+function svgEl(tag,attrs){const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));return n;}
+function texteSvg(x,y,t,taille=16){const n=svgEl('text',{x,y,fill:'#c8dbe8','font-size':taille,'font-family':'Arial'});n.textContent=t;return n;}
+// HISTORIQUE_MULTIPALIERS_V1
+function segmentsMultipaliers(e){
+    return e?.type_cycle==='MULTIPALIERS'&&Array.isArray(e.segments_paliers)
+        ?e.segments_paliers.filter(s=>Number.isFinite(s.debut_s)&&Number.isFinite(s.fin_s)&&s.fin_s>=s.debut_s):[];
+}
+function nomIntervalle(s){
+    return s.type==='PALIER'?'Palier '+s.palier:s.type==='PURGE'?'Purge':'État indisponible';
+}
+function couleurIntervalle(s){
+    return s.type==='PALIER'?(s.palier%2?'#167d95':'#3456a4'):s.type==='PURGE'?'#9b6827':'#64748b';
+}
+function afficherBarresPaliers(svg,segments,px,Y,haut,py){
+    for(const s of segments){
+        const x=px(s.debut_s),w=Math.max(0,px(s.fin_s)-x),couleur=couleurIntervalle(s);
+        const groupe=svgEl('g',{});
+        const titre=svgEl('title',{});
+        titre.textContent=nomIntervalle(s)+' · '+s.debut_s.toFixed(2)+' à '+s.fin_s.toFixed(2)+' s'+(s.type==='PALIER'?' · '+s.consigne_mbar+' mbar':'');
+        groupe.append(titre);
+        groupe.append(svgEl('rect',{x,y:Y,width:w,height:haut,fill:couleur,opacity:0.11}));
+        groupe.append(svgEl('rect',{x,y:Y-22,width:w,height:18,fill:couleur,rx:2}));
+        if(w>=29){
+            const label=svgEl('text',{x:x+w/2,y:Y-9,'text-anchor':'middle','font-size':12,fill:'#fff','font-weight':'bold'});
+            label.textContent=s.type==='PALIER'?'P'+s.palier:s.type==='PURGE'?(w>50?'Purge':'↘'):'?';
+            groupe.append(label);
+        }
+        groupe.append(svgEl('line',{x1:x,x2:x,y1:Y-22,y2:Y+haut,stroke:'#b2d8ea','stroke-width':1.4,'stroke-dasharray':'5 5'}));
+        svg.append(groupe);
+    }
+}
+function consignePaliers(svg,segments,px,py){
+    let precedent=null;
+    for(const s of segments){
+        if(s.type!=='PALIER'||!Number.isFinite(s.consigne_mbar)){precedent=null;continue;}
+        const y=py(s.consigne_mbar),x1=px(s.debut_s),x2=px(s.fin_s);
+        if(precedent&&Math.abs(precedent.fin_s-s.debut_s)<0.001)
+            svg.append(svgEl('line',{x1,x2:x1,y1:py(precedent.consigne_mbar),y2:y,stroke:'#d4a9ff','stroke-width':2.5}));
+        svg.append(svgEl('line',{x1,x2,y1:y,y2:y,stroke:'#d4a9ff','stroke-width':2.5}));
+        precedent=s;
+    }
+}
+function fichePaliers(e){
+    const sec=$('details-paliers');
+    if(e.type_cycle!=='MULTIPALIERS'){sec.hidden=true;return;}
+    sec.hidden=false;
+    const segments=segmentsMultipaliers(e);
+    $('resume-paliers').textContent=(e.nombre_paliers??'—')+' paliers programmés · '+(e.paliers_valides??'—')+' validés'+(e.issue_multipaliers?' · '+e.issue_multipaliers.replaceAll('_',' '):'');
+    const corps=$('table-paliers');corps.replaceChildren();
+    for(const s of segments){
+        const tr=document.createElement('tr');
+        for(const v of [nomIntervalle(s),s.type==='PALIER'?s.consigne_mbar+' mbar':'—',s.debut_s.toFixed(2),s.fin_s.toFixed(2),(s.fin_s-s.debut_s).toFixed(2)]){
+            const td=document.createElement('td');td.textContent=v;td.style.padding='9px';td.style.borderBottom='1px solid #28516b';tr.append(td);
+        }
+        corps.append(tr);
+    }
+    $('note-paliers').textContent=segments.length?'Limites observées dans le CSV ; durée totale du palier, stabilisation comprise. Les limites exactes peuvent différer du temps de commutation.':'Aucun changement de palier exploitable dans ce CSV.';
+}
+
+function dessiner(points,simulation,consigne=null,meta=null){const svg=$('graphe');svg.replaceChildren();const series=simulation?[
+{nom:'Capteur 1 (simulation)',cle:'capteur_1_mbar',couleur:'#00d9f5'},
+{nom:'Capteur 2 (simulation)',cle:'capteur_2_mbar',couleur:'#ffce45'}]:[
+{nom:'Honeywell (réel)',cle:'honeywell_mbar',couleur:'#32e69c'},
+{nom:'MPX2050DP',cle:'mpx_mbar',couleur:'#00d9f5'},
+{nom:'Moyenne',cle:'moyenne_mbar',couleur:'#ffce45'}];
+    const intervalles=segmentsMultipaliers(meta);
+    const multi=meta?.type_cycle==='MULTIPALIERS';
+    if(multi&&intervalles.some(s=>s.type==='PALIER'))series.push({nom:'Consigne',cle:null,couleur:'#d4a9ff'});
+    if(cycle&&!multi&&Number.isFinite(consigne)){
+        series.push({nom:'Consigne',cle:'consigne_graphique',couleur:'#d4a9ff'});
+        points=points.map(p=>({...p,consigne_graphique:consigne}));
+    }
+
+const legende = $('legende');
+legende.replaceChildren();
+
+Object.assign(legende.style, {
+    display: 'flex',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: '24px',
+    margin: '18px 0',
+    fontSize: '14px'
+});
+
+for (const s of series) {
+    const element = document.createElement('span');
+
+    Object.assign(element.style, {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '8px',
+        color: s.couleur,
+        fontWeight: 'bold'
+    });
+
+    const trait = document.createElement('span');
+
+    Object.assign(trait.style, {
+        display: 'inline-block',
+        width: '30px',
+        height: '4px',
+        backgroundColor: s.couleur,
+        borderRadius: '3px'
+    });
+
+    trait.setAttribute('aria-hidden', 'true');
+
+    element.append(
+        trait,
+        document.createTextNode(s.nom)
+    );
+
+    legende.append(element);
+}
+
+const X=80,Y=30,larg=980,haut=295;let xs=[],ys=[];
+for(const p of points){if(Number.isFinite(p.temps_s))xs.push(p.temps_s);for(const s of series)if(typeof p[s.cle]==='number'&&Number.isFinite(p[s.cle]))ys.push(p[s.cle]);}
+if(multi){
+    xs.push(0);
+    if(Number.isFinite(meta.duree_s))xs.push(meta.duree_s);
+    for(const s of intervalles){xs.push(s.debut_s,s.fin_s);if(Number.isFinite(s.consigne_mbar))ys.push(s.consigne_mbar);}
+}
+if(!xs.length||!ys.length){svg.append(texteSvg(120,170,'Aucune mesure exploitable pour le graphique.',22));return;}
+const [xmin,xmax]=xs.reduce((a,v)=>[Math.min(a[0],v),Math.max(a[1],v)],[Infinity,-Infinity]);const [ymin,ymax]=ys.reduce((a,v)=>[Math.min(a[0],v),Math.max(a[1],v)],[Infinity,-Infinity]);const dy=Math.max(ymax-ymin,1),y0=ymin-dy*.15,y1=ymax+dy*.15;
+const px=x=>X+(x-xmin)/(xmax-xmin||1)*larg;const py=y=>Y+haut-(y-y0)/(y1-y0)*haut;
+if(multi)afficherBarresPaliers(svg,intervalles,px,Y,haut,py);
+for(let i=0;i<=5;i++){const y=Y+i*haut/5;svg.append(svgEl('line',{x1:X,y1:y,x2:X+larg,y2:y,stroke:'#28516b'}));svg.append(texteSvg(8,y+5,(y1-i*(y1-y0)/5).toFixed(2),14));}
+for(let i=0;i<=5;i++){const x=X+i*larg/5;svg.append(svgEl('line',{x1:x,y1:Y,x2:x,y2:Y+haut,stroke:'#28516b'}));svg.append(texteSvg(x-20,Y+haut+25,(xmin+i*(xmax-xmin)/5).toFixed(1),14));}
+svg.append(texteSvg(12,18,'mbar',15));svg.append(texteSvg(970,375,'Temps (s)',16));
+if(multi)consignePaliers(svg,intervalles,px,py);
+for(const s of series){if(s.cle===null)continue;let segment=[];const tracer=()=>{if(segment.length){const line=svgEl('polyline',{points:segment.join(' '),fill:'none',stroke:s.couleur,'stroke-width':3,'stroke-linejoin':'round','stroke-linecap':'round'});svg.append(line);if(segment.length===1){const [x,y]=segment[0].split(',');svg.append(svgEl('circle',{cx:x,cy:y,r:3,fill:s.couleur}));}segment=[];}};
+for(const p of points){const v=p[s.cle];if(typeof v==='number'&&Number.isFinite(v)&&Number.isFinite(p.temps_s))segment.push(px(p.temps_s).toFixed(2)+','+py(v).toFixed(2));else tracer();}tracer();}}
+function afficherPilotage(points){
+    $('pilotage').hidden=false;
+    const fin=points.reduce((m,p)=>Number.isFinite(p.temps_s)?Math.max(m,p.temps_s):m,0);
+    const X=125,Y=30,L=925,H=195;
+    const px=t=>X+(t/Math.max(fin,0.001))*L;
+    function axes(svg,hauteur){
+        svg.replaceChildren();
+        for(let i=0;i<=5;i++){
+            const x=X+i*L/5;
+            svg.append(svgEl('line',{x1:x,y1:Y,x2:x,y2:Y+hauteur,stroke:'#28516b'}));
+            svg.append(texteSvg(x-15,Y+hauteur+24,(fin*i/5).toFixed(1),14));
+        }
+        svg.append(texteSvg(970,Y+hauteur+46,'Temps (s)',14));
+    }
+    const pwm=$('graphe-pwm');axes(pwm,H);
+    for(let i=0;i<=4;i++){
+        const val=i*25,y=Y+H-H*val/100;
+        pwm.append(svgEl('line',{x1:X,y1:y,x2:X+L,y2:y,stroke:'#28516b'}));
+        pwm.append(texteSvg(35,y+5,val+' %',14));
+    }
+    function valide(p,cle,min,max){
+        return Number.isFinite(p.temps_s)&&p.temps_s>=0&&Number.isFinite(p[cle])&&p[cle]>=min&&p[cle]<=max;
+    }
+    // Un seul chemin SVG par serie : les longues acquisitions ne creent
+    // pas des milliers de noeuds DOM. Aucun trait entre les echantillons.
+    function pointsSvg(svg,cle,min,max,y,couleur,binaire=false){
+        const d=[];
+        for(const p of points){
+            if(!valide(p,cle,min,max)||(binaire&&![0,1].includes(p[cle])))continue;
+            d.push('M'+px(p.temps_s).toFixed(2)+' '+y(p[cle]).toFixed(2)+'h0.01');
+        }
+        if(d.length)svg.append(svgEl('path',{d:d.join(' '),fill:'none',stroke:couleur,'stroke-width':7,'stroke-linecap':'round'}));
+        return d.length;
+    }
+    const n=pointsSvg(pwm,'pwm_pct',0,100,v=>Y+H-H*v/100,'#ffce45');
+    if(!n)pwm.append(texteSvg(200,120,'Aucune valeur PWM disponible.',18));
+    const ev=$('graphe-sorties'), hs=220;axes(ev,hs);
+    const series=[['EV1','ev1_commande','#32e69c'],['EV2','ev2_commande','#00d9f5'],['EV3','ev3_commande','#ffce45']];
+    for(let j=0;j<series.length;j++){
+        const [nom,cle,couleur]=series[j],y=Y+20+j*70;
+        ev.append(texteSvg(10,y+20,nom,16));
+        for(const [v,libelle] of [[1,'ON'],[0,'OFF']]){
+            const yy=y+(1-v)*28;
+            ev.append(texteSvg(64,yy+5,libelle,12));
+            ev.append(svgEl('line',{x1:X,y1:yy,x2:X+L,y2:yy,stroke:'#28516b'}));
+        }
+        const total=pointsSvg(ev,cle,0,1,v=>y+(1-v)*28,couleur,true);
+        if(!total)ev.append(texteSvg(200,y+18,'Indisponible',14));
+    }
+    const liste=$('phases');liste.replaceChildren();
+    let precedent=null,compte=0;
+    for(const p of points){
+        const phase=p.phase_regulation||'INDISPONIBLE';
+        if(phase===precedent||!Number.isFinite(p.temps_s))continue;
+        precedent=phase;compte++;
+        if(compte<=100){
+            const tr=document.createElement('tr');
+            for(const v of [p.temps_s.toFixed(1)+' s',phase]){
+                const cell=document.createElement('td');cell.textContent=v;tr.append(cell);
+            }
+            liste.append(tr);
+        }
+    }
+    $('phase-note').textContent=compte>100?'100 premiers changements observés affichés. Le CSV contient tous les échantillons.':'Phases observées dans les échantillons, à environ 1 Hz.';
+}
+
+async function supprimer(){if(!confirm('Déplacer cet essai, son CSV et son éventuel PDF dans la corbeille ?'))return;try{const r=await fetch('/api/corbeille',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identifiants:[id]})});const j=await r.json();if(!r.ok)throw Error(j.erreur||'Refusé');location.href='/essais';}catch(e){$('message').textContent='Suppression impossible : '+e.message;}}
+async function afficherRelevesHistorique(e){
+    if(!cycle||!e.id_operation)return;
+    $('releves-historique').hidden=false;
+    const zone=$('releves-historique-contenu');
+    function texte(parent,tag,value){const n=document.createElement(tag);n.textContent=value;parent.append(n);return n;}
+    try{
+        const r=await fetch('/api/releves-metrologiques?operation='+encodeURIComponent(e.id_operation),{cache:'no-store'});
+        if(!r.ok)throw Error('Indisponible');
+        const d=await r.json();
+        if(!d.associe||!d.paliers.length){texte(zone,'p','Aucun relevé individuel associé à ce cycle.');return;}
+        const noms={DANS_TOLERANCE:'Dans la tolérance',HORS_TOLERANCE:'Hors tolérance',HORS_PLAGE:'Hors plage',NON_EVALUE:'Non évalué'};
+        texte(zone,'h3','Synthèse par manomètre');
+        texte(zone,'p',d.nombre_releves+' / '+d.nombre_attendus+' paliers relevés · '+d.nombre_absents+' non relevés · '+d.nombre_illisibles+' illisibles.');
+        const sc=document.createElement('div');sc.style.overflowX='auto';zone.append(sc);
+        const st=document.createElement('table');st.style.cssText='width:100%;text-align:left;border-spacing:8px;white-space:nowrap';sc.append(st);
+        const sh=document.createElement('tr');st.append(sh);
+        for(const n of ['Instrument','Relevés','Erreur abs. max (mbar)','Palier max','Tolérance (mbar)','Dans tol.','Hors tol.','Hors plage','Non évalué','Manquants','Illisibles'])texte(sh,'th',n);
+        for(const x of d.instruments){
+            const tr=document.createElement('tr');st.append(tr);
+            for(const v of [x.instrument,x.releves+'/'+x.attendus,x.max_abs_mbar??'—',x.palier_max??'—',x.tolerance_mbar??'—',x.DANS_TOLERANCE,x.HORS_TOLERANCE,x.HORS_PLAGE,x.NON_EVALUE,x.absents,x.illisibles])texte(tr,'td',String(v));
+        }
+        texte(zone,'p','Maximum calculé sur les relevés exploitables, y compris les lectures hors plage. Aucune déclaration de conformité.');
+        for(const p of d.paliers){
+            texte(zone,'h3','Palier '+p.palier+' — '+p.consigne_mbar+' mbar');
+            const a=p.releve;
+            if(!a){texte(zone,'p',p.etat_releve==='ILLISIBLE'?'Relevé incohérent ou illisible — non exploité':'Non relevé');continue;}
+            texte(zone,'p','Référence '+a.reference+' : '+a.lecture_reference_mbar+' mbar · '+dateFr(a.date_capture));
+            const cont=document.createElement('div');cont.style.overflowX='auto';zone.append(cont);
+            const t=document.createElement('table');t.style.cssText='width:100%;text-align:left;border-spacing:8px;white-space:nowrap';cont.append(t);
+            const h=document.createElement('tr');t.append(h);
+            for(const n of ['Instrument','Lecture (mbar)','Erreur (mbar)','Tolérance (mbar)','Comparaison'])texte(h,'th',n);
+            for(const l of a.comparaisons){
+                const row=document.createElement('tr');t.append(row);
+                for(const v of [l.instrument,l.lecture_mbar,(l.erreur_mbar>0?'+':'')+l.erreur_mbar,l.tolerance_mbar??'—',noms[l.resultat]||l.resultat])texte(row,'td',String(v));
+            }
+        }
+    }catch(err){texte(zone,'p','Relevés individuels indisponibles.');}
+}
+
+async function charger(){if(!id){$('titre').textContent='Aucun identifiant fourni';return;}try{
+const re=await fetch('/api/essai?id='+encodeURIComponent(id),{cache:'no-store'});if(!re.ok)throw Error('Essai introuvable');const e=await re.json();
+$('titre').textContent=(cycle?(e.type_essai||'Cycle physique'):reel?'Acquisition réelle':'Essai simulé')+' — '+(e.reference_manometre||id);
+for(const [nom,val] of [['Identifiant',e.identifiant],['Manomètre',e.reference_manometre],['Date',dateFr(e.date_creation)],['Opérateur',e.operateur],['Statut',e.statut],['Consigne',e.consigne_mbar===null||e.consigne_mbar===undefined?'Non enregistrée':e.consigne_mbar+' mbar'],['Durée',e.duree_s==null?'—':e.duree_s+' s'],['Fichier',e.acquisition_csv]])info($('infos'),nom,val);
+if(cycle){
+        info($('infos'),'Branche',e.branche_mbar==null?'—':e.branche_mbar+' mbar');
+        info($('infos'),'Type de cycle',e.type_essai);
+        if(e.type_cycle==='MULTIPALIERS'){
+            info($('infos'),'Mode',({AUTO:'Automatique',MANUEL:'Manuel'})[e.mode_multipaliers]||'Non renseigné');
+            info($('infos'),'Paliers validés',(e.paliers_valides??'—')+' / '+(e.nombre_paliers??'—'));
+        }
+        if(e.origine_commande)info($('infos'),'Démarrage',({WEB:'Site Web',TFT:'Écran TFT',TEST_LOCAL:'Test local'})[e.origine_commande]||'Non renseigné');
+        info($('infos'),'Défaut',e.defaut||'Non signalé');
+        info($('infos'),'Évaluation',e.resultat_verification);
+    }
+    let p=[];let traceOK=false;if(e.acquisition_csv){const url=reel?'/api/trace-reelle?id='+encodeURIComponent(id):'/api/acquisition?fichier='+encodeURIComponent(e.acquisition_csv);const rg=await fetch(url,{cache:'no-store'});if(rg.ok){const data=await rg.json();p=Array.isArray(data.points)?data.points:[];traceOK=true;}else $('alerte').textContent='Graphique indisponible (CSV absent ou non reconnu).';}
+dessiner(p,!reel,e.consigne_mbar,e);
+fichePaliers(e);
+if(cycle)afficherRelevesHistorique(e);
+if(cycle)afficherPilotage(p);
+if(reel){info($('infos'),'Étalonnage Honeywell',e.honeywell_etalonne?'Étalonné':'Non étalonné');info($('infos'),'MPX2050DP',p.some(x=>Number.isFinite(x.mpx_mbar))?'Mesures disponibles':'Indisponible');if(traceOK)$('alerte').textContent=cycle?'Cycle physique enregistré. Précision métrologique et conformité non validées.':'Mesures réelles, mais précision métrologique non validée. Pas de régulation active.';}
+
+const valeurs = reel
+    ? p.map(x=>x.moyenne_mbar)
+    : p.map(x=>x.moyenne_mbar);
+const valides = valeurs.filter(x=>typeof x==='number' && Number.isFinite(x));
+
+info($('statistiques'),'Points enregistrés',p.length);
+info($('statistiques'),'Moyennes exploitables',valides.length);
+info($('statistiques'),'Pression minimale',
+    fmt(valides.length?valides.reduce((a,b)=>Math.min(a,b),Infinity):null));
+info($('statistiques'),'Pression maximale',
+    fmt(valides.length?valides.reduce((a,b)=>Math.max(a,b),-Infinity):null));
+info($('statistiques'),'Pression moyenne',
+    fmt(valides.length?valides.reduce((a,b)=>a+b,0)/valides.length:null));
+
+if(reel){
+    for(const [nom,cle] of [['Honeywell','honeywell_mbar'],['MPX2050DP','mpx_mbar']]){
+        const v=p.map(x=>x[cle]).filter(x=>typeof x==='number'&&Number.isFinite(x));
+        info($('statistiques'),nom+' — points valides',v.length);
+        info($('statistiques'),nom+' — moyenne',
+            fmt(v.length?v.reduce((a,b)=>a+b,0)/v.length:null));
+    }
+}
+
+if(e.acquisition_csv){bouton('📥 Télécharger le CSV',cycle?'/api/telecharger-cycle?id='+encodeURIComponent(id):reel?'/api/telecharger-reel?fichier='+encodeURIComponent(e.acquisition_csv):'/telecharger?fichier='+encodeURIComponent(e.acquisition_csv));}
+{const rp=await fetch('/api/rapport-info?id='+encodeURIComponent(id));if(rp.ok){const j=await rp.json();if(j.disponible)bouton('📄 Télécharger le PDF','/api/rapport?id='+encodeURIComponent(id));}}
+const del=document.createElement('button');del.className='bouton danger';del.textContent='🗑 Déplacer vers la corbeille';del.onclick=supprimer;$('actions').append(del);
+}catch(err){$('titre').textContent='Erreur de chargement';$('message').textContent=err.message;}}
+charger();
+</script></body></html>

@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commandes du banc</title>
+<style>
+body{background:#071421;color:#e8f4ff;font:16px Arial;max-width:760px;margin:24px auto;padding:16px}
+section{background:#10283b;border:1px solid #28516b;border-radius:12px;padding:20px;margin:16px 0}
+input,button{font:inherit;padding:12px;border-radius:7px;margin:5px}
+button{background:#00c8e8;color:#071421;border:0;cursor:pointer}
+#stop{background:#ff5263}button:disabled{opacity:.5}
+a,.val{color:#00d9ff}.val{font-weight:bold}
+#regulation-physique select{font:inherit;padding:10px;border:1px solid #28516b;border-radius:7px;background:#071421;color:#e8f4ff;margin:5px}
+.reg-grille{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin:18px 0}
+.reg-grille>div{background:#071421;padding:12px;border-radius:8px;min-width:0}
+.reg-grille small{display:block;color:#9bb4c9;margin-bottom:8px}
+.reg-grille strong{font-size:17px;color:#00d9ff;display:block;overflow-wrap:anywhere}
+.reg-sorties{display:flex;flex-wrap:wrap;gap:12px}
+.reg-sorties>span{padding:10px;background:#173c54;border-radius:7px;flex:1}
+.reg-sorties b{display:block;margin-top:8px;color:#9bb4c9}
+.reg-sorties b.on{color:#ffd447}.reg-sorties b.off{color:#e8f4ff}
+.reg-note{font-size:14px;line-height:1.45;color:#9bb4c9}
+#reg-stop{background:#a52e40;color:#fff;font-weight:bold;width:calc(100% - 10px)}
+#reg-etat{font-weight:bold;color:#00d9ff}#reg-defaut{color:#ff5263;overflow-wrap:anywhere}
+#reg-message{min-height:20px;overflow-wrap:anywhere}
+</style>
+<a href="/">← Accueil</a> · <a href="/manometres">Manomètres</a> · <a href="/selection-instruments">Sélection des instruments</a>
+
+<h1>Commandes du banc</h1>
+<section>
+<label>Consigne (mbar)<br>
+<input id="consigne" type="number" min="0" max="300" step="0.1"></label><br>
+<label>Numéro du manomètre<br>
+<input id="numero" type="number" min="1" max="999" step="1"></label><br>
+<button id="save" disabled>Enregistrer</button>
+</section>
+<section id="regulation-physique">
+<h2>Régulation physique</h2>
+<p id="reg-etat" role="status">Connexion…</p>
+<p id="reg-instruments" class="reg-note">Instruments : —</p><p><a href="/selection-instruments">Choisir les instruments</a></p>
+<p style="color:#9bb4c9;font-size:14px">Utilise les instruments enregistrés dans la sélection commune et la consigne saisie ci-dessus. Le cycle démarre depuis cette page et s’affiche simultanément sur le TFT. Essai à vide uniquement.</p>
+<label>Mode <select id="reg-mode"><option value="REGULATION">Mise sous pression</option><option value="ETANCHEITE">Test d'étanchéité</option><option value="MULTIPALIERS">Essai multipaliers</option></select></label>
+<label>Branche <select id="reg-branche"><option value="200">0 – 200 mbar</option><option value="300">0 – 300 mbar</option></select></label>
+<div id="reg-multi-config" hidden>
+<h3>Programme de pression</h3>
+<label>Enchaînement <select id="reg-multi-mode"><option value="AUTO">Automatique</option><option value="MANUEL">Manuel</option></select></label>
+<label>Nombre de paliers <input id="reg-multi-count" type="number" min="1" max="20" step="1" value="2" style="width:70px"></label>
+<div id="reg-multi-rows"></div>
+<p class="reg-note">En automatique, la durée de chaque palier commence après stabilisation. En manuel, valider chaque palier sur le TFT ou le Web.</p>
+</div>
+<p id="reg-multi-live" role="status" hidden></p>
+<button id="reg-suivant" hidden disabled>Valider le palier suivant</button>
+<div id="releves-metrologiques" style="border-top:1px solid #28516b;margin-top:18px;padding-top:12px">
+<h3>Relevés des manomètres</h3>
+<p id="releve-etat" role="status">Aucun cycle actif</p>
+<p class="reg-note">Saisir les lectures réelles des instruments une fois le palier stabilisé. En mode manuel multipaliers, enregistrer valide le palier et demande le suivant (ou la fin au dernier palier). En mode automatique, enregistrer avant le passage au palier suivant. Ne pas utiliser les valeurs internes du banc à la place du manomètre de référence.</p>
+<div id="releve-champs"></div>
+<button id="releve-save" disabled>Enregistrer les relevés</button>
+<p id="releve-message" role="status"></p><div id="releve-resultats"></div>
+<p class="reg-note">Comparaison à la tolérance enregistrée : erreur = lecture testée − lecture de référence. Elle ne constitue pas une déclaration de conformité métrologique.</p>
+</div>
+<p><button id="reg-preparer" disabled>Démarrer</button><button id="reg-reset" disabled>Réinitialiser le cycle</button><button id="reg-annuler" hidden disabled>Annuler la demande</button></p>
+<div id="reg-preparation" role="status" class="reg-note">Aucune demande en attente.</div>
+<div class="reg-grille">
+<div><small>Manomètres à vérifier</small><strong id="reg-ref">—</strong></div>
+<div><small>Consigne / branche</small><strong id="reg-cible">—</strong></div>
+<div><small>Pression de régulation</small><strong id="reg-p">—</strong></div>
+<div><small>Temps</small><strong id="reg-temps">—</strong></div>
+<div><small>PWM demandé</small><strong id="reg-pwm">—</strong></div>
+<div><small>Perte d'étanchéité</small><strong id="reg-perte">—</strong></div>
+</div>
+<div class="reg-sorties">
+<span>Pompe <b id="reg-bit1">—</b></span>
+<span>EV1 <b id="reg-bit2">—</b></span>
+<span>EV2 <b id="reg-bit4">—</b></span>
+<span>EV3 <b id="reg-bit8">—</b></span>
+</div>
+<p class="reg-note">États de commande rapportés par l'ATmega, sans retour mécanique. La pompe peut alterner ON/OFF selon le PWM.</p>
+<p id="reg-defaut" role="status"></p>
+<button id="reg-stop">STOP — Arrêter la régulation / annuler</button>
+<p id="reg-message" role="status"></p>
+<p class="reg-note">Après un cycle terminé, la réinitialisation est possible ici ou sur le TFT. Après un défaut, RESET depuis le TFT uniquement. Le STOP Web ne remplace pas un arrêt matériel.</p>
+</section>
+<section>
+<h2>Acquisition passive</h2>
+<p id="etat" role="status">Connexion…</p>
+<p>Manomètre <span class="val" id="ref">—</span></p>
+<p>Consigne <span class="val" id="cible">—</span></p>
+<p>Temps <span class="val" id="temps">—</span></p>
+<p>Honeywell <span class="val" id="h">—</span></p>
+<p>MPX2050DP <span class="val" id="m">—</span></p>
+<p>Moyenne <span class="val" id="p">—</span></p>
+<p>1 Hz · Pompe inactive</p>
+<button id="start" disabled>Démarrer la mesure</button>
+<button id="stop" disabled>Arrêter la mesure</button>
+</section>
+
+<section>
+    <h2>Mise à zéro des capteurs</h2>
+
+    <p>Les capteurs doivent être à l'atmosphère
+    et aucune acquisition ne doit être active.</p>
+
+    <label>
+        <input id="atmosphere" type="checkbox">
+        Je confirme la mise à l'atmosphère
+    </label>
+
+    <br>
+
+    <button id="zero-h" disabled>Mettre Honeywell à zéro</button>
+    <button id="zero-m" disabled>Mettre MPX2050DP à zéro</button>
+
+    <p>Dernière mise à zéro :</p>
+
+    <p id="zero-etat" class="val" role="status">—</p>
+    <p id="zero-resultat"></p>
+</section>
+
+<p id="message" role="status"></p>
+<script>
+const $=id=>document.getElementById(id);
+let initialise=false, charge=false, commande=false;
+const fmt=v=>typeof v==='number' && Number.isFinite(v)?v.toFixed(2)+' mbar':'—';
+
+function afficherZero(d) {
+
+    const z = d.calibration;
+    const m = d.mesures;
+
+    const pression = m?.honeywell?.pression_mbar;
+
+    const disponible = !d.occupe
+        && !d.acquisition
+        && !d.web_actif
+        && m?.honeywell?.valide === true
+        && typeof pression === 'number'
+        && Number.isFinite(pression)
+        && Math.abs(pression) <= 2;
+
+    $('zero-h').disabled = !disponible;
+
+    const adc = m?.mpx2050dp?.adc;
+
+    $('zero-m').disabled = !disponible
+        || !Number.isInteger(adc)
+        || adc < 60
+        || adc > 180;
+
+    if (!z) {
+        $('zero-etat').textContent = 'Aucune mise à zéro enregistrée';
+        $('zero-etat').style.color = '#91A8B8';
+        $('zero-resultat').textContent = '';
+        return;
+    }
+
+    $('zero-etat').textContent = z.capteur + ' : ' + z.etat;
+
+    $('zero-etat').style.color =
+        z.etat === 'SUCCES' ? '#00E69A'
+        : z.en_cours ? '#FFD447'
+        : '#FF5263';
+
+    $('zero-resultat').textContent = z.message || '';
+}
+
+function demanderZero(capteur) {
+
+    if (commande) return;
+
+    if (!$('atmosphere').checked) {
+        $('message').textContent =
+            "Confirmer la mise à l'atmosphère.";
+        return;
+    }
+
+    $('atmosphere').checked = false;
+    $('zero-h').disabled = true;
+    $('zero-m').disabled = true;
+
+    action('zero', {
+        capteur: capteur,
+        atmosphere: true
+    });
+}
+
+async function actualiser(){
+ if(charge || commande)return;
+ charge=true;
+ try{
+  const r=await fetch('/api/supervision/etat',{cache:'no-store'});
+  if(!r.ok)throw Error();
+  const d=await r.json(), a=d.acquisition, m=d.mesures;
+  afficherZero(d);
+  afficherRegulation(d);
+  if(!initialise){
+   $('consigne').value=d.consigne;
+   $('numero').value=d.numero;
+   initialise=true;
+  }
+  $('etat').textContent=a?'Acquisition en cours':d.occupe?'Banc occupé':'Banc disponible';
+  $('ref').textContent=a?a.reference:'—';
+  $('cible').textContent=a?fmt(a.consigne):'—';
+  const s=a?Math.floor(a.temps_s):0;
+  $('temps').textContent=a?String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'):'—';
+  $('h').textContent=fmt(m?.honeywell?.valide?m.honeywell.pression_mbar:null);
+  $('m').textContent=fmt(m?.mpx2050dp?.valide?m.mpx2050dp.pression_mbar:null);
+  $('p').textContent=fmt(m?.moyenne_valide?m.pression_moyenne_mbar:null);
+  $('start').disabled=!!a||d.occupe||!m?.moyenne_valide;
+  $('stop').disabled=!a;
+  $('save').disabled=!!a||d.occupe;
+ }catch(e){
+  afficherRegulation(null);
+  $('etat').textContent='Connexion indisponible';
+  $('start').disabled=true;
+  $('stop').disabled=true;
+  $('save').disabled=true;
+  $('zero-h').disabled=true;
+  $('zero-m').disabled=true;
+  $('zero-etat').textContent='Connexion indisponible';
+  $('zero-resultat').textContent='';
+ }finally{charge=false;}
+}
+
+async function action(n,d){
+ if(commande)return;
+ commande=true;
+ try{
+  const r=await fetch('/api/supervision/'+n,{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)
+  });
+  const j=await r.json();
+  if(!r.ok)throw Error(j.erreur||'Commande refusee');
+  $('message').textContent=n==='regler'?'Réglages enregistrés':'Commande envoyée';
+ }catch(e){$('message').textContent=e.message;}
+ finally{commande=false;actualiser();}
+}
+
+$('save').onclick=()=>{
+ if(!$('consigne').reportValidity() || !$('numero').reportValidity())return;
+ if($('consigne').value===''||$('numero').value==='')return;
+ action('regler',{consigne:Number($('consigne').value),numero:Number($('numero').value)});
+};
+$('zero-h').onclick=()=>demanderZero('honeywell');
+$('zero-m').onclick=()=>demanderZero('mpx2050dp');
+
+$('start').onclick=()=>action('demarrer',{});
+$('stop').onclick=()=>action('arreter',{});
+let regDernier=null, regEnvoi=false, regStopEnCours=false, regStopVersion=0, regStopARejouer=false;
+const regFmtTemps=v=>Number.isFinite(v)?String(Math.floor(v/60)).padStart(2,'0')+':'+String(Math.floor(v%60)).padStart(2,'0'):'—';
+function afficherRegulation(d){
+    regDernier=d?.regulation||null;
+    const r=regDernier,e=r?.etat,q=r?.preparation,c=r?.commande;
+    const frais=!!e&&e.disponible===true;
+    const attente=q?.etat==='ATTENTE_TFT';
+    const cycle=frais&&!!e.operation;
+    const pret=frais&&e.etat==='ATTENTE'&&e.actif===false&&e.mesure_valide===true
+        &&e.demande===0&&e.applique===0&&e.pwm===0&&!r.risque&&!d.occupe&&!d.acquisition;
+    $('reg-etat').textContent=frais?(e.etat+(e.mode?' · '+e.mode:'')):'État de régulation indisponible';
+    $('reg-etat').style.color=!frais||e.etat==='DEFAUT'?'#ff5263':e.actif?'#ffd447':'#00d9ff';
+    const v=cycle?e.instruments:r?.instruments;
+    const okInstruments=['ASSOCIE','SANS_INSTRUMENT'].includes(r?.instruments?.etat);
+    $('reg-instruments').textContent=v?.etat==='ASSOCIE'
+        ?'Référence : '+v.reference+' · À vérifier : '+v.tests.join(', ')+' · plage commune '+v.plage.min_mbar+' à '+v.plage.max_mbar+' mbar'
+        :v?.etat==='SANS_INSTRUMENT'?'Sans instrument associé — essai du banc'
+        :'Sélection absente, indisponible ou à revalider';
+    $('reg-ref').textContent=cycle?(v?.etat==='ASSOCIE'?v.tests.length+' instrument(s) à vérifier':'Sans association'):'—';
+    $('reg-cible').textContent=cycle?fmt(e.consigne_mbar)+' / '+fmt(e.branche_mbar):'—';
+    $('reg-p').textContent=fmt(frais&&e.mesure_valide?e.pression_mbar:null);
+    $('reg-temps').textContent=cycle?regFmtTemps(e.temps_s):'—';
+    $('reg-pwm').textContent=frais&&Number.isFinite(e.pwm)?e.pwm+' %':'—';
+    $('reg-perte').textContent=cycle&&e.mode==='ETANCHEITE'?fmt(e.perte_mbar):'—';
+    for(const bit of [1,2,4,8]){
+        const v=$('reg-bit'+bit),ok=frais&&Number.isInteger(e.applique);
+        v.textContent=ok?(e.applique&bit?'ON':'OFF'):'—';
+        v.className=ok?(e.applique&bit?'on':'off'):'';
+    }
+    $('reg-preparer').disabled=!pret||!okInstruments||attente||regEnvoi||regStopEnCours;
+    $('reg-reset').disabled=!(frais&&e.etat==='TERMINE'&&e.actif===false&&e.mesure_valide===true
+        &&e.demande===0&&e.applique===0&&e.pwm===0&&!r.risque&&!d.occupe&&!d.acquisition)||regEnvoi||regStopEnCours;
+    $('reg-annuler').hidden=!attente;
+    $('reg-annuler').disabled=!attente||regEnvoi||regStopEnCours;
+    // STOP reste utilisable même en cas d'état périmé. Le serveur
+    // décide s'il existe une préparation ou une regulation à interrompre.
+    $('reg-stop').disabled=regStopEnCours;
+    mpAfficher(e,c,frais);
+    afficherRelevesActifs(d?.metrologie);
+    const msg=[];
+    if(e?.defaut)msg.push('Défaut : '+e.defaut);
+    if(c?.commande==='REG_RUN_STOP')msg.push('STOP : '+(c.etat||'—')+(c.message?' — '+c.message:''));
+    $('reg-defaut').textContent=msg.join(' · ');
+    if(attente){
+        const mode=q.mode==='ETANCHEITE'?'Test etanchéité':'Mise sous pression';
+        $('reg-preparation').textContent='Demande '+q.reference+' · '+q.consigne+' mbar · branche '+q.branche+' mbar. Sur le TFT : Mode travail → '+mode+' → OK → vérifier les paramètres → OK. Reste '+q.reste_s+' s.';
+    }else if(c){
+        $('reg-preparation').textContent='Dernière commande : '+(c.source||'—')+' · '+(c.etat||'—')+(c.message?' — '+c.message:'');
+    }else $('reg-preparation').textContent='Aucune commande en cours.';
+}
+async function regAction(n,d){
+    const stop=n==='regulation-stop';
+    if(stop?regStopEnCours:(regEnvoi||regStopEnCours))return;
+    if(stop){regStopEnCours=true;regStopVersion++;}else regEnvoi=true;
+    const version=regStopVersion;
+    const controleur=new AbortController();
+    const delai=setTimeout(()=>controleur.abort(),7000);
+    $('reg-preparer').disabled=true;$('reg-annuler').disabled=true;$('reg-reset').disabled=true;$('reg-suivant').disabled=true;
+    if(stop)$('reg-stop').disabled=true;
+    try{
+        const r=await fetch('/api/supervision/'+n,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d),signal:controleur.signal});
+        const j=await r.json();if(!r.ok)throw Error(j.erreur||'Demande refusée');
+        $('reg-message').textContent=j.message||'Demande transmise';
+        return true;
+    }catch(e){$('reg-message').textContent=e.message+' — vérifier le TFT si nécessaire.';return false;}
+    finally{
+        clearTimeout(delai);
+        if(stop)regStopEnCours=false;else regEnvoi=false;
+        $('reg-stop').disabled=regStopEnCours;
+        // Si un STOP a ete presse pendant l'envoi d'une preparation,
+        // verifier de nouveau apres sa reponse pour ne pas laisser une
+        // demande ouverte a cause de l'ordre d'arrivee des requetes.
+        if(!stop && (n==='regulation-demarrer'||n==='regulation-reset'||n==='regulation-suivant') && version!==regStopVersion){
+            if(regStopEnCours)regStopARejouer=true;else regAction('regulation-stop',{});
+        }else if(stop && regStopARejouer){
+            regStopARejouer=false;regAction('regulation-stop',{});
+        }
+        actualiser();
+    }
+}
+$('reg-preparer').onclick=()=>{
+    if($('reg-mode').value==='MULTIPALIERS'){
+        const v=regDernier?.instruments,revision=regDernier?.revision_depart;
+        if(!v||!Number.isInteger(v.revision)||typeof revision!=='string')return;
+        const numero=v.etat==='ASSOCIE'?Number(v.tests[0].slice(5)):Number($('numero').value||1);
+        const branche=Number($('reg-branche').value);
+        let plan;
+        try{
+            plan=mpProgramme(branche);
+            if(!Number.isInteger(numero)||numero<1||numero>999)throw Error('Numéro invalide');
+            if(v.etat==='ASSOCIE'&&!(v.plage?.min_mbar<=0&&plan.paliers.every(p=>p.pression_mbar<=v.plage.max_mbar)))throw Error('Pression hors plage commune');
+        }catch(e){$('reg-message').textContent=e.message;return;}
+        const details=plan.paliers.map((p,i)=>(i+1)+': '+p.pression_mbar+' mbar'+(plan.mode==='AUTO'?' / '+p.duree_s+' s':'')).join('\n');
+        if(!confirm('Démarrer le programme '+plan.mode+' à vide ? Pompe et électrovannes débranchées.\n'+details))return;
+        regAction('regulation-demarrer',{mode:'MULTIPALIERS',numero,branche,plan,revision,revision_instruments:v.revision});
+        return;
+    }
+    if(!$('consigne').reportValidity()||$('consigne').value==='')return;
+    const choix=regDernier?.instruments;
+    const numero=choix?.etat==='ASSOCIE'?Number(choix.tests[0].slice(5)):Number($('numero').value||1);
+    const consigne=Number($('consigne').value),branche=Number($('reg-branche').value);
+    if(!Number.isFinite(consigne)||consigne<0||consigne>branche||!Number.isInteger(numero)||numero<1||numero>999){
+        $('reg-message').textContent='Consigne ou numéro invalide pour cette branche.';return;
+    }
+    const revision=regDernier?.revision_depart;
+    const instruments=regDernier?.instruments;
+    if(typeof revision!=='string'||!Number.isInteger(instruments?.revision))return;
+    if(instruments.etat==='ASSOCIE' && !(instruments.plage?.min_mbar<=0 && consigne<=instruments.plage?.max_mbar)){
+        $('reg-message').textContent='Consigne hors plage commune (0 à consigne).';return;
+    }
+    const info=instruments.etat==='ASSOCIE'?'Référence '+instruments.reference+' / tests '+instruments.tests.join(', '):'Sans instrument associé';
+    if(!confirm(info+' — Démarrer le cycle à vide ? Pompe et électrovannes débranchées.'))return;
+    regAction('regulation-demarrer',{mode:$('reg-mode').value,numero,consigne,branche,revision,revision_instruments:instruments.revision});
+};
+$('reg-reset').onclick=()=>{
+    const revision=regDernier?.revision_depart;
+    if(typeof revision==='string')regAction('regulation-reset',{revision});
+};
+$('reg-annuler').onclick=()=>{
+    const id=regDernier?.preparation?.id;
+    if(id)regAction('regulation-annuler',{id});
+};
+$('reg-stop').onclick=()=>regAction('regulation-stop',{});
+const mpDraft=[];
+function mpConfigurer(){
+    const host=$('reg-multi-config'), mode=$('reg-multi-mode').value;
+    host.hidden=$('reg-mode').value!=='MULTIPALIERS';
+    const n=Number($('reg-multi-count').value);
+    if(!Number.isInteger(n)||n<1||n>20)return;
+    const rows=$('reg-multi-rows');
+    rows.replaceChildren();
+    for(let i=0;i<n;i++){
+        if(!mpDraft[i])mpDraft[i]={p:'0',t:'10'};
+        const row=document.createElement('p');
+        row.append('Palier '+(i+1)+' : ');
+        const p=document.createElement('input');
+        p.type='number';p.min='0';p.max=$('reg-branche').value;p.step='0.01';p.value=mpDraft[i].p;p.style.width='90px';
+        p.setAttribute('aria-label','Pression palier '+(i+1));
+        p.oninput=()=>mpDraft[i].p=p.value;
+        row.append(p,' mbar');
+        if(mode==='AUTO'){
+            const t=document.createElement('input');
+            t.type='number';t.min='1';t.max='3600';t.step='1';t.value=mpDraft[i].t;t.style.width='80px';
+            t.setAttribute('aria-label','Durée palier '+(i+1));
+            t.oninput=()=>mpDraft[i].t=t.value;
+            row.append(' · ',t,' s stables');
+        }
+        rows.append(row);
+    }
+}
+$('reg-mode').addEventListener('change',mpConfigurer);
+$('reg-multi-mode').addEventListener('change',mpConfigurer);
+$('reg-multi-count').addEventListener('change',mpConfigurer);
+$('reg-branche').addEventListener('change',mpConfigurer);
+mpConfigurer();
+function mpProgramme(branche){
+    const mode=$('reg-multi-mode').value,n=Number($('reg-multi-count').value);
+    if(!Number.isInteger(n)||n<1||n>20)throw Error('Choisir de 1 à 20 paliers.');
+    const paliers=[];
+    for(let i=0;i<n;i++){
+        const a=mpDraft[i];
+        if(!a||a.p===''||!Number.isFinite(Number(a.p))||Number(a.p)<0||Number(a.p)>branche)
+            throw Error('Pression invalide : palier '+(i+1));
+        const t=Number(a.t);
+        if(mode==='AUTO'&&(!Number.isInteger(t)||t<1||t>3600))throw Error('Durée invalide : palier '+(i+1));
+        paliers.push({pression_mbar:Math.round(Number(a.p)*100)/100,duree_s:mode==='AUTO'?t:null});
+    }
+    return {mode,paliers};
+}
+function mpAfficher(e,c,frais){
+    const m=frais&&e?.mode==='MULTIPALIERS'?e.multipaliers:null;
+    $('reg-multi-live').hidden=!m;
+    const btn=$('reg-suivant');
+    btn.hidden=!(m&&m.mode==='MANUEL'&&e.actif);
+    btn.disabled=!(m&&m.mode==='MANUEL'&&m.pret&&!m.transition&&e.actif&&!regEnvoi&&!regStopEnCours&&!releveEnvoi&&!['EN_ATTENTE','EN_COURS'].includes(c?.etat));
+    btn.textContent=m&&m.palier===m.nombre?'Valider et terminer':'Valider le palier suivant';
+    $('reg-multi-live').textContent=m?
+        m.mode+' · Palier '+(m.palier??'—')+'/'+m.nombre+' · '+m.valides+' validés'
+        +(m.mode==='AUTO'&&e.actif?' · Temps stable restant : '+(m.reste_s??'—')+' s':'')
+        +(m.mode==='MANUEL'&&e.actif?(m.pret?' · Stable':' · Attente de stabilité'):'')
+        +(m.issue?' · '+m.issue:''):'';
+}
+$('reg-suivant').onclick=()=>{
+    const e=regDernier?.etat,m=e?.multipaliers,revision=regDernier?.revision_depart;
+    if(!$('reg-suivant').disabled&&m?.pret&&m.mode==='MANUEL'&&e.actif&&typeof revision==='string')
+        regAction('regulation-suivant',{operation:e.operation,palier:m.palier,revision});
+};
+
+
+let releveCle=null,releveVue=null,releveEnvoi=false;
+const releveResultat={
+  DANS_TOLERANCE:'Dans la tolérance',HORS_TOLERANCE:'Hors tolérance',
+  HORS_PLAGE:'Hors plage instrument',NON_EVALUE:'Non évalué'
+};
+function releveTexte(parent,tag,texte){
+    const n=document.createElement(tag);n.textContent=texte;parent.append(n);return n;
+}
+function releveAfficheResultat(r){
+    const zone=$('releve-resultats');zone.replaceChildren();
+    releveTexte(zone,'p','Référence '+r.reference+' : '+r.lecture_reference_mbar+' mbar');
+    for(const l of r.comparaisons){
+        const signe=l.erreur_mbar>0?'+':'';
+        const n=releveTexte(zone,'p',l.instrument+' : '+l.lecture_mbar+' mbar · erreur '+signe+l.erreur_mbar+' mbar · '+releveResultat[l.resultat]);
+        n.style.color=l.resultat==='DANS_TOLERANCE'?'#65dca6':'#ffda72';
+    }
+}
+function afficherRelevesActifs(v){
+    releveVue=v;
+    const cle=v?.selection&&v.palier?v.operation+':'+v.palier:null;
+    const zone=$('releve-champs');
+    $('releve-etat').textContent=cle?'Palier '+v.palier+' / '+v.nombre+' — '+v.consigne_mbar+' mbar · '+(v.message||'Prêt pour la saisie'):(v?.message||'Aucun cycle actif');
+    if(cle!==releveCle){
+        if(releveCle&&zone.querySelector('input:not(:disabled)')&&[...zone.querySelectorAll('input')].some(n=>n.value!==''))$('releve-message').textContent='Palier changé : saisie précédente non enregistrée effacée.';
+        releveCle=cle;zone.replaceChildren();$('releve-resultats').replaceChildren();
+        if(cle){
+            const s=v.selection;
+            for(const id of [s.reference,...s.tests]){
+                const f=s.fiches[id],label=document.createElement('label');
+                label.style.display='block';
+                label.textContent=(id===s.reference?'Référence externe ':'À vérifier ')+id+' — '+(f.fabricant||'')+' '+(f.modele||'')+(id!==s.reference?' · tolérance '+(f.tolerance_mbar==null?'non définie':f.tolerance_mbar+' mbar'):'');
+                const input=document.createElement('input');input.type='number';input.step='any';input.required=true;
+                input.placeholder='Lecture (mbar)';input.dataset.instrument=id;
+                input.setAttribute('aria-label','Lecture '+id+' en mbar');label.append(input);zone.append(label);
+            }
+        }
+    }
+    const verrou=!cle||!v.autorise||!!v.releve||releveEnvoi||regEnvoi||regStopEnCours;
+    for(const input of zone.querySelectorAll('input'))input.disabled=verrou;
+    $('releve-save').disabled=verrou;
+    $('releve-save').textContent=v?.mode_multipaliers==='MANUEL'
+        ?(v.palier===v.nombre?'Enregistrer et terminer':'Enregistrer et passer au suivant')
+        :'Enregistrer les relevés';
+    if(v?.releve){releveAfficheResultat(v.releve);zone.hidden=true;}
+    else zone.hidden=!cle;
+}
+$('releve-save').onclick=async()=>{
+    const v=releveVue,cle=releveCle;
+    if(!v?.autorise||releveEnvoi||!cle||regEnvoi||regStopEnCours)return;
+    const manuel=v.mode==='MULTIPALIERS'&&v.mode_multipaliers==='MANUEL';
+    const versionStop=regStopVersion;
+    const e=regDernier?.etat,m=e?.multipaliers,revision=regDernier?.revision_depart;
+    // Lier la validation au palier ET a la revision observes avant la sauvegarde.
+    const avance=manuel&&e?.operation===v.operation&&m?.palier===v.palier
+        &&m.mode==='MANUEL'&&m.pret&&!m.transition&&e.actif&&typeof revision==='string'
+        ?{operation:v.operation,palier:v.palier,revision}:null;
+    if(manuel&&!avance){
+        $('releve-message').textContent='Attendre la synchronisation du palier avant de sauvegarder.';
+        return;
+    }
+    const lectures={};
+    for(const i of $('releve-champs').querySelectorAll('input')){
+        if(!i.reportValidity()||i.value===''||!Number.isFinite(i.valueAsNumber))return;
+        lectures[i.dataset.instrument]=i.valueAsNumber;
+    }
+    releveEnvoi=true;$('releve-save').disabled=true;$('reg-suivant').disabled=true;
+    $('releve-message').textContent='Enregistrement…';
+    try{
+        const r=await fetch('/api/releves-metrologiques',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:v.operation,palier:v.palier,lectures})});
+        const d=await r.json();if(!r.ok)throw Error(d.erreur||'Enregistrement refusé');
+        $('releve-message').textContent='Relevé du palier '+d.palier+' enregistré.';
+        if(releveCle===cle){releveVue={...v,releve:d,autorise:false,message:'Relevé déjà enregistré'};afficherRelevesActifs(releveVue);}
+        if(avance){
+            const courant=regDernier?.etat;
+            // Ne jamais renouveler une autorisation apres STOP ou changement de palier.
+            if(versionStop!==regStopVersion||regStopEnCours||regEnvoi||
+                courant?.operation!==avance.operation||courant?.multipaliers?.palier!==avance.palier||
+                courant?.actif!==true||regDernier?.revision_depart!==avance.revision){
+                $('releve-message').textContent='Relevé enregistré. Passage automatique non envoyé : vérifier le cycle.';
+            }else{
+                const ok=await regAction('regulation-suivant',avance);
+                $('releve-message').textContent='Relevé du palier '+d.palier+' enregistré. '+
+                    (versionStop!==regStopVersion?'STOP demandé.':
+                    ok?(v.palier===v.nombre?'Fin du cycle demandée.':'Passage au palier suivant demandé.'):
+                    'Passage non confirmé : vérifier le cycle puis utiliser le bouton de validation si nécessaire.');
+            }
+        }
+    }catch(e){$('releve-message').textContent=e.message+' — vérifier le palier et actualiser.';}
+    finally{releveEnvoi=false;actualiser();}
+};
+
+actualiser();
+setInterval(actualiser,1000);
+</script></html>

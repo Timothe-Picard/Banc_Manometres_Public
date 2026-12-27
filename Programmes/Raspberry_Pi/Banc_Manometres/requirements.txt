@@ -1,0 +1,5 @@
+pyserial
+Pillow
+luma.lcd
+RPi.GPIO
+reportlab
